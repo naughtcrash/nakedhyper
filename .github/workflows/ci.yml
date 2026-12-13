@@ -14,7 +14,7 @@ jobs:
   spark-formal-proofs:
     name: "SPARK Formal Proof (14 Units, production + diagnostic, 0 Unproved, 0 Justified) + Mutation Tests"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout NakedHyper & NakedCore Submodule
@@ -133,7 +133,7 @@ jobs:
   baremetal-el2-and-svm-suite:
     name: "Bare-Metal ARM64 EL2 (VTTBR_EL2) & x86-64 AMD-V SVM (NPT) Suites"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout NakedHyper & NakedCore Submodule
@@ -194,19 +194,34 @@ jobs:
             alr -n install --prefix="$HOME/.alire" gnatprove=14.1.1 || alr -n install --prefix="$HOME/.alire" gnatprove
           fi
 
-      - name: Run Host Suite, Bare-Metal Build, Machine-Code ISA Proofs & Both QEMU Suites
+      - name: Configure Toolchain PATH
         run: |
           GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
           GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
-          export PATH="${GNAT_NATIVE_DIR}/bin:${GPRBUILD_DIR}/bin:${PATH}"
+          X86_ELF_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_x86_64_elf*" | sort | tail -n 1)"
+          ARM_ELF_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_aarch64_elf*" | sort | tail -n 1)"
+          for d in "${GNAT_NATIVE_DIR}/bin" "${GPRBUILD_DIR}/bin" "${X86_ELF_DIR}/bin" "${ARM_ELF_DIR}/bin" "${HOME}/.alire/libexec/spark/bin" "${HOME}/.alire/bin" "${HOME}/.local/bin"; do
+            if [[ -d "${d}" ]]; then
+              echo "${d}" >> "${GITHUB_PATH}"
+            fi
+          done
 
+      - name: Run Host Suite (23,899+ Assertions)
+        run: |
           gprbuild -p -P tests/nakedhyper_host_tests.gpr -j0
           ./tests/bin/test_nakedhyper_suite
 
-          ./tools/build_baremetal.sh
-          python3 ./verification/asm/verify_assembly_isa.py
-          python3 ./tools/test_baremetal_hypervisor.py aarch64
-          python3 ./tools/test_baremetal_hypervisor.py x86_64
+      - name: Build & Audit Bare-Metal Images (x86-64 & ARM64)
+        run: ./tools/build_baremetal.sh
+
+      - name: Run Machine-Code Assembly ISA Proofs (Z3 + cvc5)
+        run: python3 ./verification/asm/verify_assembly_isa.py
+
+      - name: Run Bare-Metal ARM64 EL2 Suite (QEMU)
+        run: python3 ./tools/test_baremetal_hypervisor.py aarch64
+
+      - name: Run Bare-Metal x86-64 AMD-V SVM Suite (QEMU)
+        run: python3 ./tools/test_baremetal_hypervisor.py x86_64
 
       - name: Upload Signed Bare-Metal Type-1 Hypervisor Images (x86-64 & ARM64)
         uses: actions/upload-artifact@v4

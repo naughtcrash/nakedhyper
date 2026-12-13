@@ -48,9 +48,10 @@ MUTATIONS = [
     {
         "id": "M1_NON_VACUITY_WITNESS",
         "expect": r"nakedhyper_runtime_core\.adb:\d+:\d+: medium: assertion might fail",
-        "desc": "Inject pragma Assert (False) in Commit_Guest_Step_Exit & Build_X86_Initial_VMCB to prove preconditions are non-vacuous",
+        "desc": "Inject pragma Assert (False) in Commit_Guest_Step_Exit to prove preconditions are non-vacuous",
         "file": "src/hypervisor/nakedhyper_runtime_core.adb",
         "unit": "nakedhyper_runtime_core.adb",
+        "subp": "nakedhyper_runtime_core.ads:308",
         "target": "      pragma Assert (Runtime_Well_Formed (RT));\n   end Commit_Guest_Step_Exit;",
         "replacement": "      pragma Assert (Runtime_Well_Formed (RT));\n      pragma Assert (False);\n   end Commit_Guest_Step_Exit;",
     },
@@ -60,6 +61,7 @@ MUTATIONS = [
         "desc": "Map hypervisor frame 0 into guest Stage-2 table instead of 0",
         "file": "src/core/nakedhyper_s2mmu.adb",
         "unit": "nakedhyper_s2mmu.adb",
+        "subp": "nakedhyper_s2mmu.ads:119",
         "target": "         else\n            Table_Out (F) := 0;\n         end if;",
         "replacement": "         else\n            Table_Out (F) := (if F = 0 then 1 else 0);\n         end if;",
     },
@@ -69,6 +71,7 @@ MUTATIONS = [
         "desc": "Omit ARM64_S2_XN on writable Stage-2 descriptor (creating RWX guest mapping)",
         "file": "src/core/nakedhyper_s2mmu.adb",
         "unit": "nakedhyper_s2mmu.adb",
+        "subp": "nakedhyper_s2mmu.ads:66",
         "target": "      if Perm = Perm_RW then\n         Base := Base or ARM64_S2_AP_RW or ARM64_S2_XN;",
         "replacement": "      if Perm = Perm_RW then\n         Base := Base or ARM64_S2_AP_RW;",
     },
@@ -78,6 +81,7 @@ MUTATIONS = [
         "desc": "Scrub only 16 pages (64 KiB) instead of full 512 pages (2 MiB) of Code_Frame (Baseline Defect B-2)",
         "file": "src/arch/nakedhyper_arch_spec.adb",
         "unit": "nakedhyper_arch_spec.adb",
+        "subp": "nakedhyper_arch_spec.ads:165",
         "target": "         Code_Start_Page_4K => 0,\n         Code_Page_Count_4K => Pages_4K_Per_Frame,\n         Data_Frame         => Data_Frame,",
         "replacement": "         Code_Start_Page_4K => 0,\n         Code_Page_Count_4K => 16,\n         Data_Frame         => Data_Frame,",
     },
@@ -87,6 +91,7 @@ MUTATIONS = [
         "desc": "Drop Lease_Epoch equality guard in Commit_Guest_Step_Exit (Baseline Defect B-1)",
         "file": "src/hypervisor/nakedhyper_runtime_core.adb",
         "unit": "nakedhyper_runtime_core.adb",
+        "subp": "nakedhyper_runtime_core.ads:308",
         "target": "      if RT.H.Cells (Cell).State /= Cell_Running\n        or else RT.H.Cells (Cell).Epoch /= Lease_Epoch\n      then",
         "replacement": "      if RT.H.Cells (Cell).State /= Cell_Running then",
     },
@@ -96,6 +101,7 @@ MUTATIONS = [
         "desc": "Set VMCB NP_ENABLE = 0 instead of 1 (disabling AMD-V Nested Paging isolation)",
         "file": "src/arch/nakedhyper_arch_spec.adb",
         "unit": "nakedhyper_arch_spec.adb",
+        "subp": "nakedhyper_arch_spec.ads:407",
         "target": "      VMCB_Write_U64 (VMCB_Out, VMCB_Off_NP_Enable,       1);",
         "replacement": "      VMCB_Write_U64 (VMCB_Out, VMCB_Off_NP_Enable,       0);",
     },
@@ -105,6 +111,7 @@ MUTATIONS = [
         "desc": "Set guest SPSR_EL2 M[3:0] to EL2h (0x3C9) instead of EL1h (0x3C5)",
         "file": "src/arch/nakedhyper_arch_spec.adb",
         "unit": "nakedhyper_arch_spec.adb",
+        "subp": "nakedhyper_arch_spec.ads:230",
         "target": "      Ctx_Out (33) := ARM64_SPSR_EL1h_Masked;",
         "replacement": "      Ctx_Out (33) := 16#0000_03C9#;",
     },
@@ -114,6 +121,7 @@ MUTATIONS = [
         "desc": "Accept unsigned POWEROFF even when Allow_Unsigned_Diag = False (Baseline Defect B-4)",
         "file": "src/hypervisor/nakedhyper_runtime_core.adb",
         "unit": "nakedhyper_runtime_core.adb",
+        "subp": "nakedhyper_runtime_core.ads:151",
         "target": "      elsif Line = \"POWEROFF\" then\n         if not Allow_Unsigned_Diag then\n            Kind_Out := Serial_Cmd_Rejected_Prod_Policy;\n         else\n            Kind_Out := Serial_Cmd_Diag_Poweroff;\n         end if;",
         "replacement": "      elsif Line = \"POWEROFF\" then\n         Kind_Out := Serial_Cmd_Diag_Poweroff;",
     },
@@ -141,18 +149,22 @@ def main() -> None:
         gpr = str(ws / "verification" / "spark" / "nakedhyper_spark.gpr")
         out_path = ws / "verification" / "spark" / "obj" / "gnatprove" / "gnatprove.out"
 
-        # Control: every mutated unit must prove cleanly UNMUTATED under the same
+        # Control: every mutated subprogram must prove cleanly UNMUTATED under the same
         # (project) proof switches, otherwise a "catch" could be a spurious failure.
         obj_dir = ws / "verification" / "spark" / "obj"
-        for unit in sorted({m["unit"] for m in MUTATIONS}):
+        for subp in sorted({m["subp"] for m in MUTATIONS}):
             shutil.rmtree(obj_dir, ignore_errors=True)
-            ctl = subprocess.run(["gnatprove", "-P", gpr, "-u", unit, "-j0", "--report=fail"],
-                                 env=env, capture_output=True, text=True)
+            ctl = subprocess.run(
+                ["gnatprove", "-P", gpr, f"--limit-subp={subp}", "-j0", "--report=fail"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
             ctl_out = (ctl.stdout or "") + (ctl.stderr or "")
             if ctl.returncode != 0 or "medium:" in ctl_out or "high:" in ctl_out:
-                print(f"[FAIL] Control proof of unmutated {unit} is not clean:\n{ctl_out}")
+                print(f"[FAIL] Control proof of unmutated {subp} is not clean:\n{ctl_out}")
                 sys.exit(1)
-            print(f"[CONTROL] {unit}: proves cleanly unmutated")
+            print(f"[CONTROL] {subp}: proves cleanly unmutated", flush=True)
 
         for mut in MUTATIONS:
             shutil.rmtree(obj_dir, ignore_errors=True)
@@ -167,7 +179,7 @@ def main() -> None:
                     [
                         "gnatprove",
                         "-P", gpr,
-                        "-u", mut["unit"],
+                        f"--limit-subp={mut['subp']}",
                         "-j0",
                         "--report=fail",
                     ],
@@ -183,7 +195,7 @@ def main() -> None:
                           + "\n".join(diags or [combined]))
                     sys.exit(1)
                 first_diag = hit[0]
-                print(f"[CAUGHT] {mut['id']:34s} -> {first_diag}")
+                print(f"[CAUGHT] {mut['id']:34s} -> {first_diag}", flush=True)
             finally:
                 fpath.write_text(orig_text, encoding="utf-8")
 

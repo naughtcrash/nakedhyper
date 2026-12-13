@@ -56,9 +56,15 @@ def locate_toolchain_binaries() -> Tuple[str, Optional[str], str, str]:
     alire_tc = home / ".local" / "share" / "alire" / "toolchains"
     x86_bins = sorted(alire_tc.glob("gnat_x86_64_elf*/bin/x86_64-elf-objdump"))
     arm_bins = sorted(alire_tc.glob("gnat_aarch64_elf*/bin/aarch64-elf-objdump"))
-    spark_libexec = home / ".alire" / "libexec" / "spark" / "bin"
-    z3_bin = find_tool("z3", [spark_libexec / "z3", Path("/usr/bin/z3")])
-    cvc5_bin = find_tool("cvc5", [spark_libexec / "cvc5", Path("/usr/bin/cvc5")], required=False)
+    alire_releases = home / ".local" / "share" / "alire" / "releases"
+    spark_bins = [
+        home / ".alire" / "libexec" / "spark" / "bin",
+        home / ".alire" / "bin",
+        *sorted(alire_releases.glob("gnatprove*/libexec/spark/bin")),
+        *sorted(home.glob(".alire/**/libexec/spark/bin")),
+    ]
+    z3_bin = find_tool("z3", [*(d / "z3" for d in spark_bins), Path("/usr/bin/z3")])
+    cvc5_bin = find_tool("cvc5", [*(d / "cvc5" for d in spark_bins), Path("/usr/bin/cvc5")], required=False)
     x86_objdump = find_tool("x86_64-elf-objdump", x86_bins)
     arm_objdump = find_tool("aarch64-elf-objdump", arm_bins)
     assert z3_bin and x86_objdump and arm_objdump

@@ -57,7 +57,7 @@
 
 ## 2. Specification vacuity and mutation testing
 
-`verification/spark/test_proof_mutations.py` copies the tree and, for each mutated unit, first runs a **control proof** of the *unmutated* unit under the project's own proof switches; this proof must be clean. It then applies each mutant and requires GNATprove to fail **at the expected check**, matched by a regular expression on file and message.
+`verification/spark/test_proof_mutations.py` copies the tree and, for each mutated subprogram, first runs a scoped **control proof** (`--limit-subp=<spec:line>`) of the *unmutated* subprogram under the project's own proof switches; this proof must be clean. It then applies each mutant and requires GNATprove to fail **at the expected check**, matched by a regular expression on file and message.
 
 > [!NOTE]
 > An earlier version of this harness ran at `--level=1 --timeout=5` and accepted *any* unproved VC as a catch. Under those weaker settings three mutants (M1, M5, M8) were reported as "caught" by an unrelated assertion that also failed on unmutated code. That evidence was **vacuous**. It was replaced by the control-plus-expected-check design described here.
