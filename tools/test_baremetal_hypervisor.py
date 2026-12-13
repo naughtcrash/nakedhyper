@@ -74,8 +74,24 @@ def run_arch_suite(arch: str) -> None:
         label = "ARM64 (ARMv8-A EL2 + VTTBR_EL2 Stage-2 MMU)"
     elif arch == "x86_64":
         elf = os.path.join(REPO_ROOT, "boot", "build", "nakedhyper.elf")
+        iso = os.path.join(REPO_ROOT, "boot", "build", "nakedhyper.iso")
         entry_pa = str(0x01000000)
         expected_fault_gpa = "0x0000000001400000"
+        ovmf_args = []
+        for cand in [
+            "/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+            "/usr/local/share/qemu/edk2-x86_64-code.fd",
+            "/usr/share/ovmf/OVMF.fd",
+            "/usr/share/OVMF/OVMF_CODE_4M.fd",
+            "/usr/share/OVMF/OVMF_CODE.fd",
+        ]:
+            if os.path.exists(cand):
+                if cand.endswith("OVMF.fd") and os.path.getsize(cand) <= 8 * 1024 * 1024:
+                    ovmf_args = ["-bios", cand]
+                else:
+                    ovmf_args = ["-drive", f"if=pflash,format=raw,readonly=on,file={cand}"]
+                break
+        boot_args = [*ovmf_args, "-cdrom", iso] if os.path.exists(iso) else ["-kernel", elf]
         qemu_cmd = [
             "qemu-system-x86_64",
             "-cpu", "EPYC,+svm",
@@ -84,7 +100,7 @@ def run_arch_suite(arch: str) -> None:
             "-nographic",
             "-no-reboot",
             "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-            "-kernel", elf,
+            *boot_args,
         ]
         label = "x86-64 (AMD-V SVM VMRUN + Hardware NPT)"
     else:
