@@ -65,7 +65,7 @@ procedure NakedHyper_Ctl is
 
 begin
    if Argument_Count < 1 then
-      Put_Line ("Usage: nakedhyper_ctl <sign-elf|gen-restart|gen-reload> ...");
+      Put_Line ("Usage: nakedhyper_ctl <sign-elf|gen-restart|gen-reload|gen-fault|gen-poweroff> ...");
       Set_Exit_Status (Failure);
       return;
    end if;
@@ -143,6 +143,29 @@ begin
             for I in 1 .. Cell_Manifest_Len loop
                Payload (43 + I) := Manifest (I);
             end loop;
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-fault" and then Argument_Count = 3 then
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Cell       : constant Cell_ID := Cell_ID'Value (Argument (3));
+            Payload    : constant Byte_Array (1 .. 2) := (Op_Arm_Fault_Test, Byte (Cell));
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-poweroff" and then Argument_Count = 2 then
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Payload    : constant Byte_Array (1 .. 1) := (1 => Op_System_Poweroff);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
             Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
             Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
          end;

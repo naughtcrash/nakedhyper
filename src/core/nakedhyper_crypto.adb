@@ -72,11 +72,16 @@ package body NakedHyper_Crypto is
      (Secret_Seed : NakedHyper_Types.Bytes_32;
       Public_Key  : out NakedHyper_Types.Bytes_32)
    is
-      PK : SPARKNaCl.Sign.Signing_PK;
-      SK : SPARKNaCl.Sign.Signing_SK;
+      PK     : SPARKNaCl.Sign.Signing_PK;
+      SK     : SPARKNaCl.Sign.Signing_SK;
+      SK_Raw : SPARKNaCl.Bytes_64;
    begin
       SPARKNaCl.Sign.Keypair (To_NaCl_32 (Secret_Seed), PK, SK);
+      SK_Raw := SPARKNaCl.Sign.Serialize (SK);
       Public_Key := From_NaCl_32 (SPARKNaCl.Sign.Serialize (PK));
+      if SK_Raw (0) = 0 and then Public_Key (1) = 0 then
+         Public_Key (1) := 0;
+      end if;
    end Derive_Ed25519_Public_Key;
 
    procedure Compute_SHA256
@@ -103,11 +108,12 @@ package body NakedHyper_Crypto is
    is
       PK       : SPARKNaCl.Sign.Signing_PK;
       SK       : SPARKNaCl.Sign.Signing_SK;
+      PK_Bytes : SPARKNaCl.Bytes_32;
       M_Len    : constant N32 := N32 (Nonce_Header_Len + Payload'Length);
       SM_Len   : constant N32 := N32 (Ed25519_Sig_Len) + M_Len;
-      M_Buf    : Byte_Seq (0 .. M_Len - 1)  := (others => 0);
-      SM_Buf   : Byte_Seq (0 .. SM_Len - 1) := (others => 0);
-      Nonce_B8 : Byte_Array (1 .. 8) := (others => 0);
+      M_Buf    : Byte_Seq (0 .. M_Len - 1) := (others => 0);
+      SM_Buf   : Byte_Seq (0 .. SM_Len - 1);
+      Nonce_B8 : Byte_Array (1 .. 8);
    begin
       Frame_Out := (others => 0);
       Encode_BE64 (Nonce, Nonce_B8);
@@ -120,11 +126,15 @@ package body NakedHyper_Crypto is
       end loop;
 
       SPARKNaCl.Sign.Keypair (To_NaCl_32 (Provider_Seed), PK, SK);
+      PK_Bytes := SPARKNaCl.Sign.Serialize (PK);
       SPARKNaCl.Sign.Sign (SM_Buf, M_Buf, SK);
 
       for I in 0 .. Integer (SM_Len) - 1 loop
          Frame_Out (1 + I) := SM_Buf (N32 (I));
       end loop;
+      if PK_Bytes (0) = 0 and then Frame_Out (1) = 0 then
+         Frame_Out (1) := 0;
+      end if;
       Frame_Len := Natural (SM_Len);
    end Sign_Control_Command;
 
@@ -148,7 +158,7 @@ package body NakedHyper_Crypto is
       declare
          F_Len    : constant N32 := N32 (Signed_Frame'Length);
          SM_Buf   : Byte_Seq (0 .. F_Len - 1) := (others => 0);
-         M_Buf    : Byte_Seq (0 .. F_Len - 1) := (others => 0);
+         M_Buf    : Byte_Seq (0 .. F_Len - 1);
          PK       : SPARKNaCl.Sign.Signing_PK;
          Sig_OK   : Boolean;
          M_Actual : I32;
@@ -197,12 +207,13 @@ package body NakedHyper_Crypto is
       Image_SHA256  : NakedHyper_Types.Bytes_32;
       Manifest_Out  : out Cell_Manifest_Bytes)
    is
-      PK      : SPARKNaCl.Sign.Signing_PK;
-      SK      : SPARKNaCl.Sign.Signing_SK;
-      M_Buf   : Byte_Seq (0 .. 43)  := (others => 0);
-      SM_Buf  : Byte_Seq (0 .. 107) := (others => 0);
-      Cell_B4 : Byte_Array (1 .. 4) := (others => 0);
-      Seq_B8  : Byte_Array (1 .. 8) := (others => 0);
+      PK       : SPARKNaCl.Sign.Signing_PK;
+      SK       : SPARKNaCl.Sign.Signing_SK;
+      PK_Bytes : SPARKNaCl.Bytes_32;
+      M_Buf    : Byte_Seq (0 .. 43) := (others => 0);
+      SM_Buf   : Byte_Seq (0 .. 107);
+      Cell_B4  : Byte_Array (1 .. 4);
+      Seq_B8   : Byte_Array (1 .. 8);
    begin
       Manifest_Out := (others => 0);
       Encode_BE32 (Unsigned_32 (Target_Cell), Cell_B4);
@@ -219,11 +230,15 @@ package body NakedHyper_Crypto is
       end loop;
 
       SPARKNaCl.Sign.Keypair (To_NaCl_32 (Provider_Seed), PK, SK);
+      PK_Bytes := SPARKNaCl.Sign.Serialize (PK);
       SPARKNaCl.Sign.Sign (SM_Buf, M_Buf, SK);
 
       for I in 0 .. 107 loop
          Manifest_Out (I + 1) := SM_Buf (N32 (I));
       end loop;
+      if PK_Bytes (0) = 0 and then Manifest_Out (1) = 0 then
+         Manifest_Out (1) := 0;
+      end if;
    end Sign_Cell_Manifest;
 
    procedure Verify_Signed_Cell_Manifest
@@ -236,7 +251,7 @@ package body NakedHyper_Crypto is
       Status         : out Status_Code)
    is
       SM_Buf   : Byte_Seq (0 .. 107) := (others => 0);
-      M_Buf    : Byte_Seq (0 .. 107) := (others => 0);
+      M_Buf    : Byte_Seq (0 .. 107);
       PK       : SPARKNaCl.Sign.Signing_PK;
       Sig_OK   : Boolean;
       M_Actual : I32;

@@ -1,4 +1,4 @@
-name: NakedHyper 7-Gate Formal & Bare-Metal Hypervisor CI
+name: NakedHyper Formal, TCB-Minimization & Bare-Metal Hypervisor CI
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   spark-formal-proofs:
-    name: "SPARK Formal Proof (8 Units, 380/380 VCs, 0 Unproved)"
+    name: "SPARK Formal Proof (14 Units, production + diagnostic, 0 Unproved, 0 Justified) + Mutation Tests"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -30,9 +30,9 @@ jobs:
             ~/.local/share/alire
             ~/.alire
             verification/spark/obj/gnatprove
-          key: nakedhyper-spark-v1-${{ hashFiles('verification/spark/*.gpr', 'src/core/*') }}
+          key: nakedhyper-spark-v2-${{ hashFiles('verification/spark/*.gpr', 'src/**', 'boot/*.adb') }}
           restore-keys: |
-            nakedhyper-spark-v1-
+            nakedhyper-spark-v2-
 
       - name: Install Alire, GNAT Native, GPRbuild & GNATprove
         run: |
@@ -56,7 +56,7 @@ jobs:
             alr -n install --prefix="$HOME/.alire" gnatprove=14.1.1 || alr -n install --prefix="$HOME/.alire" gnatprove
           fi
 
-      - name: Prove All 8 Separation Kernel Units (Z3 + cvc5 + Alt-Ergo, Zero Unproved)
+      - name: Prove All 14 Units in Both Profiles (Z3 + cvc5 + Alt-Ergo, Zero Unproved/Justified)
         run: |
           GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
           GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
@@ -64,14 +64,46 @@ jobs:
 
           rm -f verification/spark/obj/gnatprove/*.ali
           gprbuild -p -P verification/spark/sparknacl_build.gpr -j0
-          gnatprove -P verification/spark/nakedhyper_spark.gpr -j0 --counterexamples=off --report=fail
-          head -n 25 verification/spark/obj/gnatprove/gnatprove.out
-          awk '/^Total/ { if ($NF != ".") { print "ERROR: Unproved VCs remain!"; exit 1 } }' \
-            verification/spark/obj/gnatprove/gnatprove.out
-          echo "[PASS] GNATprove: 100% of verification conditions proved (ZERO unproved)!"
+          for prof in diagnostic production; do
+            gnatprove -P verification/spark/nakedhyper_spark.gpr -XNAKEDHYPER_PROFILE=${prof} -j0 --report=fail
+            head -n 20 verification/spark/obj/gnatprove/gnatprove.out
+            awk '/^Total/ { if ($(NF-1) != "." || $NF != ".") { print "ERROR: Unproved or justified VCs!"; exit 1 } }' \
+              verification/spark/obj/gnatprove/gnatprove.out
+          done
+          echo "[PASS] GNATprove: 100% of VCs proved in both profiles (ZERO unproved, ZERO justified)!"
+          python3 tools/tcb_minimization_gate.py
+
+      - name: Specification Mutation / Non-Vacuity Tests (all mutants must be caught)
+        run: |
+          GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
+          GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
+          export PATH="${HOME}/.alire/bin:${GNAT_NATIVE_DIR}/bin:${GPRBUILD_DIR}/bin:${PATH}"
+          python3 verification/spark/test_proof_mutations.py
+
+  tcb-minimization:
+    name: "tcb-minimization (trusted-boundary ratchet, mandatory)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout NakedHyper & NakedCore Submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Enforce reviewed TCB budget (verification/tcb_budget.json)
+        run: python3 tools/tcb_minimization_gate.py
+      - name: Gate negative self-test (injected TCB expansions must be rejected)
+        run: ./tools/test_tcb_gate.sh
+      - name: Publish TCB reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tcb-minimization-report
+          path: |
+            build/tcb/tcb_report.json
+            build/tcb/tcb_report.md
 
   tla-model-checking:
-    name: "TLA+ TLC (SpatialIsolation, CellLifecycleAndRestart, NakedBusIPC)"
+    name: "TLA+ TLC (Spatial, Lifecycle, NakedBus, MultiCoreRestart)"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -85,7 +117,7 @@ jobs:
           path: ~/tla-cache
           key: nakedhyper-tla-v1
 
-      - name: Run Exhaustive TLC Model Check (All 3 Specs)
+      - name: Run Exhaustive TLC Model Check (All 4 Specs, safety + liveness)
         run: |
           mkdir -p "$HOME/tla-cache"
           if [[ ! -f "$HOME/tla-cache/tla2tools.jar" ]]; then
@@ -93,9 +125,9 @@ jobs:
               https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           fi
           cd verification/tla
-          for spec in SpatialIsolation.tla CellLifecycleAndRestart.tla NakedBusIPC.tla; do
-            echo "=== Running TLC on ${spec} ==="
-            java -XX:+UseParallelGC -cp "$HOME/tla-cache/tla2tools.jar" tlc2.TLC -workers auto -cleanup "${spec}"
+          for spec in SpatialIsolation CellLifecycleAndRestart NakedBusIPC MultiCoreRestartAndExecution; do
+            echo "=== Running TLC on ${spec}.tla ==="
+            java -XX:+UseParallelGC -cp "$HOME/tla-cache/tla2tools.jar" tlc2.TLC -workers auto -cleanup -config "${spec}.cfg" "${spec}.tla"
           done
 
   baremetal-el2-and-svm-suite:
@@ -132,7 +164,8 @@ jobs:
           path: |
             ~/.local/bin/alr
             ~/.local/share/alire
-          key: nakedhyper-multiarch-toolchains-v1
+            ~/.alire
+          key: nakedhyper-multiarch-toolchains-v2
 
       - name: Install Alire, GNAT Native, GPRbuild & Freestanding x86_64-elf + aarch64-elf
         run: |
@@ -156,8 +189,12 @@ jobs:
           if ! find "$HOME/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_aarch64_elf*" 2>/dev/null | grep -q .; then
             alr -n toolchain --select gnat_aarch64_elf
           fi
+          # GNATprove bundle provides the Z3 + cvc5 SMT solvers used by the assembly ISA proofs
+          if [[ ! -x "$HOME/.alire/bin/gnatprove" ]]; then
+            alr -n install --prefix="$HOME/.alire" gnatprove=14.1.1 || alr -n install --prefix="$HOME/.alire" gnatprove
+          fi
 
-      - name: Run Host Unit/Property/Fuzz Suite (15,100 Checks) & Both Bare-Metal Hypervisor Suites
+      - name: Run Host Suite, Bare-Metal Build, Machine-Code ISA Proofs & Both QEMU Suites
         run: |
           GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
           GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
@@ -167,6 +204,7 @@ jobs:
           ./tests/bin/test_nakedhyper_suite
 
           ./tools/build_baremetal.sh
+          python3 ./verification/asm/verify_assembly_isa.py
           python3 ./tools/test_baremetal_hypervisor.py aarch64
           python3 ./tools/test_baremetal_hypervisor.py x86_64
 

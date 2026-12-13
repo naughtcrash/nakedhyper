@@ -1,5 +1,11 @@
 project NakedHyper_Host_Tests is
-   for Source_Dirs use ("../src/core", "../crypto/sparknacl", ".");
+   for Source_Dirs use
+     ("../src/config/production",
+      "../src/core",
+      "../src/arch",
+      "../src/hypervisor",
+      "../crypto/sparknacl",
+      ".");
    for Object_Dir use "obj";
    for Exec_Dir use "bin";
    for Main use ("test_nakedhyper_suite.adb");

@@ -47,10 +47,24 @@ package body NakedHyper_Lifecycle is
       end if;
 
       Assign_Core (H.Partitions, Cell, Core, St);
+      if St /= Status_OK then
+         Status := St;
+         return;
+      end if;
+
       Allocate_Cell_Frame
         (H.Partitions, Cell, Code_Frame, Perm_RX, Mem_Normal_WB, False, St);
+      if St /= Status_OK then
+         Status := St;
+         return;
+      end if;
+
       Allocate_Cell_Frame
         (H.Partitions, Cell, Data_Frame, Perm_RW, Mem_Normal_WB, True, St);
+      if St /= Status_OK then
+         Status := St;
+         return;
+      end if;
 
       H.Cells (Cell).State         := Cell_Stopped;
       H.Cells (Cell).Entry_PA      := Entry_PA;
@@ -80,6 +94,11 @@ package body NakedHyper_Lifecycle is
         or else not Cell_Has_Any_Code_Frame (H.Partitions, Cell)
       then
          Status := Status_Invalid_State;
+         return;
+      end if;
+
+      if Build_Seq <= H.Cells (Cell).Installed_Seq then
+         Status := Status_Rollback_Blocked;
          return;
       end if;
 
@@ -167,6 +186,11 @@ package body NakedHyper_Lifecycle is
         or else not Cell_Has_Any_Code_Frame (H.Partitions, Cell)
       then
          Status := Status_Invalid_State;
+         return;
+      end if;
+
+      if New_Build_Seq <= H.Cells (Cell).Installed_Seq then
+         Status := Status_Rollback_Blocked;
          return;
       end if;
 

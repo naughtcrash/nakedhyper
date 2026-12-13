@@ -57,7 +57,9 @@ package NakedHyper_Crypto is
      Pre    => Signed_Frame'Length <= Max_Signed_Ctrl_Len
                and then Payload_Out'First = 1
                and then Payload_Out'Length >= Max_Ctrl_Payload_Len,
-     Post   => (if Status = Status_OK then
+     Post   => Status in Status_OK | Status_Auth_Failed | Status_Replay_Detected
+               and then
+               (if Status = Status_OK then
                    Payload_Len in 1 .. Max_Ctrl_Payload_Len
                    and then Last_Nonce > Last_Nonce'Old
                 else

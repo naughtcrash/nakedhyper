@@ -141,7 +141,6 @@ package body NakedHyper_Partitions is
       Cell_B : Cell_ID;
       F      : Frame_Index)
    is
-      pragma Unreferenced (P, Cell_A, Cell_B, F);
    begin
       null;
    end Theorem_Disjoint_Cell_Memory;
@@ -151,7 +150,6 @@ package body NakedHyper_Partitions is
       Cell : Cell_ID;
       F    : Hypervisor_Frame_Index)
    is
-      pragma Unreferenced (P, Cell, F);
    begin
       null;
    end Theorem_Hypervisor_Frame_Isolation;
@@ -162,7 +160,6 @@ package body NakedHyper_Partitions is
       Cell_B : Cell_ID;
       Core   : Core_ID)
    is
-      pragma Unreferenced (P, Cell_A, Cell_B, Core);
    begin
       null;
    end Theorem_Disjoint_Core_Pinning;

@@ -47,6 +47,18 @@ package NakedHyper_Lifecycle is
           and then Cell_Has_Any_Core (Part, C)
           and then Cell_Has_Any_Code_Frame (Part, C)));
 
+   function P_Frame_Is_RX_Code
+     (P : Partition_Table;
+      F : Allocatable_Frame_Index) return Boolean
+   is
+     (P.Frames (F).Perm = Perm_RX and then not P.Frames (F).Is_Arena);
+
+   function P_Frame_Is_RW_Arena
+     (P : Partition_Table;
+      F : Allocatable_Frame_Index) return Boolean
+   is
+     (P.Frames (F).Perm = Perm_RW and then P.Frames (F).Is_Arena);
+
    function Hypervisor_Well_Formed (H : Hypervisor_State) return Boolean is
      (Partition_Well_Formed (H.Partitions)
       and then IOMMU_Well_Formed (H.IOMMU)
@@ -62,7 +74,15 @@ package NakedHyper_Lifecycle is
      Post   => Hypervisor_Well_Formed (H)
                and then H.Provider_PK = Provider_PK
                and then H.Last_Nonce = 0
-               and then (for all C in Cell_ID => H.Cells (C).State = Cell_Unconfigured);
+               and then (for all Core in Core_ID => H.Partitions.Core_Owners (Core) = No_Cell)
+               and then (for all F in Allocatable_Frame_Index =>
+                           H.Partitions.Frames (F).Kind = Frame_Free)
+               and then (for all Dev in Device_ID => not H.IOMMU.Devices (Dev).Assigned)
+               and then (for all Ch in Channel_ID => not H.Bus.Channels (Ch).Configured)
+               and then (for all C in Cell_ID =>
+                           H.Cells (C).State = Cell_Unconfigured
+                           and then H.Cells (C).Epoch = 0
+                           and then H.Cells (C).Installed_Seq = 0);
 
    procedure Configure_Static_Cell
      (H          : in out Hypervisor_State;
@@ -76,14 +96,30 @@ package NakedHyper_Lifecycle is
      Global => null,
      Pre    => Hypervisor_Well_Formed (H) and then Code_Frame /= Data_Frame,
      Post   => Hypervisor_Well_Formed (H)
+               and then H.Provider_PK = H'Old.Provider_PK
+               and then H.Last_Nonce = H'Old.Last_Nonce
+               and then H.IOMMU = H'Old.IOMMU
+               and then H.Bus = H'Old.Bus
                and then (for all Other in Cell_ID =>
                            (if Other /= Cell then H.Cells (Other) = H'Old.Cells (Other)))
                and then (if Status = Status_OK then
                             H.Cells (Cell).State = Cell_Stopped
+                            and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch
+                            and then H.Cells (Cell).Installed_Seq = H'Old.Cells (Cell).Installed_Seq
                             and then H.Cells (Cell).Code_Scrubbed
                             and then Cell_Owns_Core (H.Partitions, Cell, Core)
                             and then Cell_Owns_Frame (H.Partitions, Cell, Code_Frame)
-                            and then Cell_Owns_Frame (H.Partitions, Cell, Data_Frame));
+                            and then P_Frame_Is_RX_Code (H.Partitions, Code_Frame)
+                            and then Cell_Owns_Frame (H.Partitions, Cell, Data_Frame)
+                            and then P_Frame_Is_RW_Arena (H.Partitions, Data_Frame)
+                            and then (for all K in Core_ID =>
+                                        (if K /= Core then
+                                            H.Partitions.Core_Owners (K) =
+                                              H'Old.Partitions.Core_Owners (K)))
+                            and then (for all F in Frame_Index =>
+                                        (if F /= Code_Frame and then F /= Data_Frame then
+                                            H.Partitions.Frames (F) =
+                                              H'Old.Partitions.Frames (F))));
 
    procedure Boot_Configured_Cell
      (H         : in out Hypervisor_State;
@@ -100,12 +136,16 @@ package NakedHyper_Lifecycle is
                and then Status not in Status_Auth_Failed | Status_Replay_Detected
                and then H.Partitions = H'Old.Partitions
                and then H.Bus = H'Old.Bus
+               and then H.Cells (Cell).Installed_Seq >= H'Old.Cells (Cell).Installed_Seq
                and then (for all Other in Cell_ID =>
                            (if Other /= Cell then H.Cells (Other) = H'Old.Cells (Other)))
                and then (if Status = Status_OK then
-                            H.Cells (Cell).State = Cell_Running
+                            Build_Seq > H'Old.Cells (Cell).Installed_Seq
+                            and then H.Cells (Cell).State = Cell_Running
                             and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch + 1
-                            and then H.Cells (Cell).Installed_Seq = Build_Seq);
+                            and then H.Cells (Cell).Installed_Seq = Build_Seq
+                         else
+                            H = H'Old);
 
    --  Hardware Trap / Stage-2 Fault / Watchdog Containment:
    --  Atomically quarantines ONLY the faulting cell and quiesces ONLY its DMA.
@@ -120,8 +160,12 @@ package NakedHyper_Lifecycle is
                and then H.Cells (Cell).State = Cell_Running
                and then H.Cells (Cell).Fault_Count < Unsigned_64'Last,
      Post   => Hypervisor_Well_Formed (H)
+               and then H.Provider_PK = H'Old.Provider_PK
+               and then H.Last_Nonce = H'Old.Last_Nonce
                and then H.Partitions = H'Old.Partitions
+               and then H.Bus = H'Old.Bus
                and then H.Cells (Cell).State = Cell_Faulted
+               and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch
                and then H.Cells (Cell).Fault_Count = H'Old.Cells (Cell).Fault_Count + 1
                and then All_Cell_Devices_Quiesced (H.IOMMU, Cell)
                and then (for all Other in Cell_ID =>
@@ -150,6 +194,7 @@ package NakedHyper_Lifecycle is
                and then (if H'Old.Cells (Cell).State in Cell_Running | Cell_Faulted | Cell_Stopped then
                             Status = Status_OK
                             and then H.Cells (Cell).State = Cell_Restarting
+                            and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch
                             and then not H.Cells (Cell).Code_Scrubbed
                             and then All_Cell_Devices_Quiesced (H.IOMMU, Cell)
                          else
@@ -201,14 +246,19 @@ package NakedHyper_Lifecycle is
                and then Status not in Status_Auth_Failed | Status_Replay_Detected
                and then H.Partitions = H'Old.Partitions
                and then H.Bus = H'Old.Bus
+               and then H.Cells (Cell).Installed_Seq >= H'Old.Cells (Cell).Installed_Seq
                and then (for all Other in Cell_ID =>
                            (if Other /= Cell then H.Cells (Other) = H'Old.Cells (Other)))
                and then (if Status = Status_OK then
                             H'Old.Cells (Cell).State = Cell_Restarting
                             and then H'Old.Cells (Cell).Code_Scrubbed
+                            and then New_Build_Seq > H'Old.Cells (Cell).Installed_Seq
                             and then H.Cells (Cell).State = Cell_Running
                             and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch + 1
-                            and then H.Cells (Cell).Installed_Seq = New_Build_Seq);
+                            and then H.Cells (Cell).Installed_Seq = New_Build_Seq
+                            and then H.Cells (Cell).Entry_PA = New_Entry_PA
+                         else
+                            H = H'Old);
 
    procedure Mark_Cell_Arena_Initialized
      (H    : in out Hypervisor_State;
@@ -217,6 +267,14 @@ package NakedHyper_Lifecycle is
      Global => null,
      Pre    => Hypervisor_Well_Formed (H) and then H.Cells (Cell).State = Cell_Running,
      Post   => Hypervisor_Well_Formed (H)
+               and then H.Provider_PK = H'Old.Provider_PK
+               and then H.Last_Nonce = H'Old.Last_Nonce
+               and then H.Partitions = H'Old.Partitions
+               and then H.IOMMU = H'Old.IOMMU
+               and then H.Bus = H'Old.Bus
+               and then H.Cells (Cell).State = H'Old.Cells (Cell).State
+               and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch
+               and then H.Cells (Cell).Installed_Seq = H'Old.Cells (Cell).Installed_Seq
                and then H.Cells (Cell).Arena_Valid
                and then (for all Other in Cell_ID =>
                            (if Other /= Cell then H.Cells (Other) = H'Old.Cells (Other)));

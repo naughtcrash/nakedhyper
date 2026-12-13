@@ -1,4 +1,8 @@
 --------------------------- MODULE NakedBusIPC ---------------------------
+\* Traceability to SPARK/Ada Implementation:
+\*   - BusSend     <-> NakedHyper_Bus.Bus_Send (called from Commit_Guest_Step_Exit)
+\*   - BusRecv     <-> NakedHyper_Bus.Bus_Recv (called from Commit_Guest_Step_Exit)
+\*   - RestartCell <-> NakedHyper_Bus.Bus_Notify_Cell_Restart (called from Begin_Cell_Restart)
 EXTENDS Naturals, Sequences
 
 CONSTANTS
@@ -29,7 +33,7 @@ Init ==
 BusSend(ch, caller, msg) ==
     /\ caller = Producer(ch)
     /\ Len(queue[ch]) < RingCap
-    /\ ackEpoch[ch] = chEpoch[ch] \/ ackEpoch[ch] < chEpoch[ch]
+    /\ ackEpoch[ch] <= chEpoch[ch]
     /\ queue' = [queue EXCEPT ![ch] = Append(@, [epoch |-> chEpoch[ch], payload |-> msg])]
     /\ UNCHANGED <<chEpoch, ackEpoch, lastDelivered>>
 
@@ -79,6 +83,12 @@ NoStaleEpochQueuedOrDeliveredInvariant ==
         /\ \A i \in 1..Len(queue[ch]) : queue[ch][i].epoch = chEpoch[ch]
         /\ (lastDelivered[ch].epoch > 0 /\ ~lastDelivered[ch].resetSeen) =>
                (lastDelivered[ch].epoch = ackEpoch[ch])
+
+\* Action property verifying RestartCell(1) never alters Ch 2 (Cell 2 -> Cell 3)
+\* and RestartCell(3) never alters Ch 1 (Cell 1 -> Cell 2)
+CrossChannelNonInterferenceProperty ==
+    [][ /\ (RestartCell(1) => (chEpoch'[2] = chEpoch[2] /\ queue'[2] = queue[2]))
+        /\ (RestartCell(3) => (chEpoch'[1] = chEpoch[1] /\ queue'[1] = queue[1])) ]_vars
 
 Spec == Init /\ [][Next]_vars
 

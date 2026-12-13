@@ -1,0 +1,117 @@
+{
+  "solvers": {
+    "z3": "Z3 version 4.13.0 - 64 bit",
+    "cvc5": "This is cvc5 version 1.1.2 [git tag 1.1.2 branch HEAD]"
+  },
+  "objects_verified": [
+    "boot/obj_x86_64_production/svm_lowlevel.o",
+    "vendor/nakedcore/build/obj_baremetal_multicore/boot_entry.o",
+    "boot/obj_aarch64_production/el2_boot.o"
+  ],
+  "theorems_proved": 6,
+  "negative_mutations_caught": 2,
+  "theorems": [
+    {
+      "id": "T01_x86_svm_vmrun_world_switch",
+      "description": "x86-64 nh_x86_svm_vmrun 14-GPR Save/Restore Bijection, VMCB_PA Handoff, SysV Callee-Save & Frame Preservation",
+      "smt2_file": "verification/asm/smt2/T01_x86_svm_vmrun_world_switch.smt2",
+      "disassembled_instructions_modeled": 48,
+      "solver": "cvc5",
+      "method": "instruction-level symbolic execution of disassembly",
+      "time_sec": 9.538,
+      "verdicts": [
+        "unsat",
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T02_x86_svm_enable_and_cpuid",
+      "description": "x86-64 nh_x86_svm_enable_core (EFER.SVME & 64-bit HSAVE_PA) and nh_x86_has_svm_npt Feature Gate",
+      "smt2_file": "verification/asm/smt2/T02_x86_svm_enable_and_cpuid.smt2",
+      "disassembled_instructions_modeled": 29,
+      "solver": "z3",
+      "method": "hand-written semantic model; immediates extracted from disassembly; instruction sequence shape checked",
+      "time_sec": 0.014,
+      "verdicts": [
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T03a_arm64_el2_guest_entry",
+      "description": "ARM64 nh_el2_run_guest Host->EL1h Entry: 31-GPR Load Bijection, HCR_EL2.VM=1, VTTBR_EL2, Callee-Save Spill & Frame Preservation",
+      "smt2_file": "verification/asm/smt2/T03a_arm64_el2_guest_entry.smt2",
+      "disassembled_instructions_modeled": 47,
+      "solver": "cvc5",
+      "method": "instruction-level symbolic execution of disassembly",
+      "time_sec": 3.542,
+      "verdicts": [
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T03b_arm64_el2_guest_exit",
+      "description": "ARM64 VBAR_EL2 + .Lel2_lower_async/.Lel2_lower_sync Exit: 37-Slot Save Bijection, Async ESR=0 Anti-Spoofing, HCR_EL2.VM=0 & AAPCS64 Restore",
+      "smt2_file": "verification/asm/smt2/T03b_arm64_el2_guest_exit.smt2",
+      "disassembled_instructions_modeled": 62,
+      "solver": "cvc5",
+      "method": "instruction-level symbolic execution of disassembly (compositional, assumes T03a postcondition)",
+      "time_sec": 23.142,
+      "verdicts": [
+        "unsat",
+        "unsat",
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T04_arm64_cache_and_smp_primitives",
+      "description": "ARM64 nh_arm64_sync_code_range D-Cache Coverage, _el2_ap_entry Stack Guard (1..15), CurrentEL Decode (spinlock atomicity = documented ISA assumption)",
+      "smt2_file": "verification/asm/smt2/T04_arm64_cache_and_smp_primitives.smt2",
+      "disassembled_instructions_modeled": 71,
+      "solver": "z3",
+      "method": "hand-written semantic model; instruction patterns checked in disassembly",
+      "time_sec": 0.101,
+      "verdicts": [
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T05_boot_stage1_wx_pagetables",
+      "description": "ARM64 (el2_boot.S + SCTLR_EL2.WXN) & x86-64 (boot_entry.S + nc_lock_trampoline_ro_nx) Stage-1 Global W^X & Guard Pages",
+      "smt2_file": "verification/asm/smt2/T05_boot_stage1_wx_pagetables.smt2",
+      "disassembled_instructions_modeled": 109,
+      "solver": "z3",
+      "method": "hand-written model of PTE branch cascade; descriptor literals verified in object literal pool",
+      "time_sec": 0.04,
+      "verdicts": [
+        "unsat"
+      ],
+      "proved": true
+    }
+  ],
+  "negative_mutations": [
+    {
+      "id": "NEG01_x86_sabotaged_rsi_spill",
+      "verdicts": [
+        "unsat",
+        "sat"
+      ],
+      "time_sec": 2.781,
+      "caught": true
+    },
+    {
+      "id": "NEG02_arm64_missing_async_esr_clear",
+      "verdicts": [
+        "unsat",
+        "sat",
+        "unsat"
+      ],
+      "time_sec": 23.398,
+      "caught": true
+    }
+  ]
+}

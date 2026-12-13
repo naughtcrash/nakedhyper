@@ -17,3 +17,6 @@ verification/tla/*_TTrace_*
 *.bin
 *.manifest
 .DS_Store
+build/
+**/__pycache__/
+*.pyc

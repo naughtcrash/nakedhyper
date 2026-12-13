@@ -1,73 +1,217 @@
-with Interfaces;       use Interfaces;
-with NakedHyper_Types; use NakedHyper_Types;
-with NakedHyper_S2MMU; use NakedHyper_S2MMU;
+pragma SPARK_Mode (On);
 
-package NakedHyper_HW is
+with Interfaces;           use Interfaces;
+with NakedHyper_Types;     use NakedHyper_Types;
+with NakedHyper_S2MMU;     use NakedHyper_S2MMU;
+with NakedHyper_Arch_Spec; use NakedHyper_Arch_Spec;
 
-   --  Guest -> Hypervisor Hypercall ABI (x0..x2 on ARM64 HVC, rdi/rsi/rdx on x86 VMMCALL)
-   HC_Heartbeat_Poll : constant Unsigned_64 := 1;
-   HC_Bus_Send       : constant Unsigned_64 := 2;
-   HC_Bus_Recv       : constant Unsigned_64 := 3;
+package NakedHyper_HW
+  with Abstract_State =>
+         (HW_Platform_State,
+          HW_Lock_State,
+          HW_Serial_State,
+          HW_MMU_State,
+          HW_Guest_Mem_State,
+          HW_Guest_Ctx_State),
+       Initializes =>
+         (HW_Platform_State,
+          HW_Lock_State,
+          HW_Serial_State,
+          HW_MMU_State,
+          HW_Guest_Mem_State,
+          HW_Guest_Ctx_State)
+is
 
-   Action_Continue          : constant Unsigned_64 := 0;
-   Action_Inject_Rogue_Read : constant Unsigned_64 := 16#BAD0_ACC5#;
+   --  ======================================================================
+   --  1. Ghost Hardware Boundary State Queries (Caller Obligation Proofs)
+   --  ======================================================================
+   type Ghost_Cell_Flag_Map is array (Cell_ID) of Boolean with Ghost;
 
-   type Guest_Exit_Kind is
-     (Exit_Hypercall,
-      Exit_Stage2_Violation,
-      Exit_Unexpected_Trap);
+   function Ghost_Lock_Held return Boolean
+     with Ghost, Global => HW_Lock_State;
 
-   type Guest_Exit_Info is record
-      Kind      : Guest_Exit_Kind := Exit_Unexpected_Trap;
-      Arg0      : Unsigned_64     := 0;
-      Arg1      : Unsigned_64     := 0;
-      Arg2      : Unsigned_64     := 0;
-      Fault_GPA : Unsigned_64     := 0;
-      Syndrome  : Unsigned_64     := 0;
-   end record;
+   function Ghost_Boot_Published return Boolean
+     with Ghost, Global => HW_Platform_State;
 
-   type AP_Worker_Proc is access procedure (Core : Guest_Core_ID);
+   function Ghost_S2_Map return Ghost_Cell_Flag_Map
+     with Ghost, Global => HW_MMU_State;
 
-   function Current_Target_Arch return Target_Arch;
+   function Ghost_S2_Installed (Cell : Cell_ID) return Boolean is
+     (Ghost_S2_Map (Cell))
+     with Ghost, Global => HW_MMU_State;
 
-   procedure HW_Register_AP_Worker (Worker : AP_Worker_Proc);
+   function Ghost_Payload_Map return Ghost_Cell_Flag_Map
+     with Ghost, Global => HW_Guest_Mem_State;
+
+   function Ghost_Payload_Loaded (Cell : Cell_ID) return Boolean is
+     (Ghost_Payload_Map (Cell))
+     with Ghost, Global => HW_Guest_Mem_State;
+
+   --  ======================================================================
+   --  2. Architecture Identification & Platform Bring-Up
+   --  ======================================================================
+   function Current_Target_Arch return Target_Arch
+     with Global => null;
 
    procedure HW_Init_Platform
      (Online_Cores   : out Positive;
-      Virt_Supported : out Boolean);
+      Virt_Supported : out Boolean)
+   with
+     Global  => (In_Out => (HW_Platform_State, HW_Serial_State, HW_Lock_State)),
+     Depends => (Online_Cores      => HW_Platform_State,
+                 Virt_Supported    => HW_Platform_State,
+                 HW_Platform_State => HW_Platform_State,
+                 HW_Serial_State   => (HW_Platform_State, HW_Serial_State),
+                 HW_Lock_State     => HW_Lock_State),
+     Post    => Online_Cores in 1 .. Max_Cores
+                and then not Ghost_Boot_Published
+                and then not Ghost_Lock_Held;
 
-   procedure Serial_Put (S : String);
-   procedure Serial_Put_Line (S : String);
-   procedure Serial_Try_Get_Char (Ch : out Character; Got : out Boolean);
+   --  Release-store publication barrier from Core 0 boot setup to AP cores 1..N
+   procedure HW_Publish_Boot_Ready
+   with
+     Global  => (In_Out   => HW_Platform_State,
+                 Proof_In => (HW_Lock_State, HW_MMU_State, HW_Guest_Mem_State)),
+     Depends => (HW_Platform_State => HW_Platform_State),
+     Pre     => not Ghost_Lock_Held
+                and then Ghost_S2_Installed (1)
+                and then Ghost_S2_Installed (2)
+                and then Ghost_Payload_Loaded (1)
+                and then Ghost_Payload_Loaded (2),
+     Post    => Ghost_Boot_Published;
 
-   procedure HW_Spin_Lock;
-   procedure HW_Spin_Unlock;
-   procedure HW_Pause;
+   --  Acquire-load barrier on AP cores 1..N before reading hypervisor state
+   function HW_Is_Boot_Ready return Boolean
+   with
+     Volatile_Function,
+     Global => (Input    => HW_Platform_State,
+                Proof_In => (HW_MMU_State, HW_Guest_Mem_State)),
+     Post   => (if HW_Is_Boot_Ready'Result then
+                   Ghost_Boot_Published
+                   and then Ghost_S2_Installed (1)
+                   and then Ghost_S2_Installed (2)
+                   and then Ghost_Payload_Loaded (1)
+                   and then Ghost_Payload_Loaded (2));
 
+   --  ======================================================================
+   --  3. Bounded Serial UART MMIO Interface (Fixed Hardware Offsets Only)
+   --  ======================================================================
+   Max_Serial_Write_Len : constant := 1_024;
+
+   procedure Serial_Put (S : String)
+   with
+     Global  => (In_Out => HW_Serial_State),
+     Depends => (HW_Serial_State => (HW_Serial_State, S)),
+     Pre     => S'Length <= Max_Serial_Write_Len;
+
+   procedure Serial_Put_Line (S : String)
+   with
+     Global  => (In_Out => HW_Serial_State),
+     Depends => (HW_Serial_State => (HW_Serial_State, S)),
+     Pre     => S'Length <= Max_Serial_Write_Len;
+
+   procedure Serial_Try_Get_Char (Ch : out Character; Got : out Boolean)
+   with
+     Global  => (In_Out => HW_Serial_State),
+     Depends => (Ch              => HW_Serial_State,
+                 Got             => HW_Serial_State,
+                 HW_Serial_State => HW_Serial_State);
+
+   --  ======================================================================
+   --  4. SMP Mutual Exclusion & CPU Spin-Wait Primitives
+   --  ======================================================================
+   procedure HW_Spin_Lock
+   with
+     Global  => (In_Out => HW_Lock_State),
+     Depends => (HW_Lock_State => HW_Lock_State),
+     Pre     => not Ghost_Lock_Held,
+     Post    => Ghost_Lock_Held;
+
+   procedure HW_Spin_Unlock
+   with
+     Global  => (In_Out => HW_Lock_State),
+     Depends => (HW_Lock_State => HW_Lock_State),
+     Pre     => Ghost_Lock_Held,
+     Post    => not Ghost_Lock_Held;
+
+   procedure HW_Pause
+   with
+     Global  => (In_Out => HW_Platform_State),
+     Depends => (HW_Platform_State => HW_Platform_State),
+     Post    => Ghost_Boot_Published = Ghost_Boot_Published'Old;
+
+   --  ======================================================================
+   --  5. Frame-Bounded Stage-2 / NPT Installation & Cell Memory Scrub/Load
+   --     (Zero arbitrary raw physical address arguments!)
+   --  ======================================================================
    procedure HW_Install_Cell_S2_Table
      (Cell  : Cell_ID;
-      Table : S2_L2_Table);
-
-   procedure HW_Scrub_And_Load_Cell_Payload
-     (Cell             : Cell_ID;
-      Code_Frame       : Allocatable_Frame_Index;
-      Data_Frame       : Allocatable_Frame_Index;
-      Use_V2_Payload   : Boolean;
-      Preserve_Arena   : Boolean;
-      Entry_PA_Out     : out Unsigned_64;
-      Payload_SHA_Out  : out Bytes_32);
+      Table : S2_L2_Table)
+   with
+     Global  => (In_Out => (HW_MMU_State, HW_Guest_Ctx_State)),
+     Depends => (HW_MMU_State       => (HW_MMU_State, Cell, Table),
+                 HW_Guest_Ctx_State => (HW_Guest_Ctx_State, HW_MMU_State, Cell, Table)),
+     Pre     => S2_Table_Hardware_Safe (Table, Current_Target_Arch),
+     Post    => Ghost_S2_Map = (Ghost_S2_Map'Old with delta Cell => True)
+                and then Ghost_S2_Installed (Cell);
 
    procedure HW_Get_Default_Payload_Hash
      (Use_V2_Payload  : Boolean;
-      Payload_SHA_Out : out Bytes_32);
+      Payload_SHA_Out : out Bytes_32)
+   with
+     Global  => (Input => HW_Guest_Mem_State),
+     Depends => (Payload_SHA_Out => (HW_Guest_Mem_State, Use_V2_Payload));
 
+   procedure HW_Scrub_And_Load_Cell_Payload
+     (Cell            : Cell_ID;
+      Plan            : Cell_Scrub_Plan;
+      Use_V2_Payload  : Boolean;
+      Entry_PA_Out    : out Unsigned_64;
+      Payload_SHA_Out : out Bytes_32)
+   with
+     Global  => (In_Out   => (HW_Guest_Mem_State, HW_Guest_Ctx_State),
+                 Proof_In => (HW_Platform_State, HW_Lock_State)),
+     Depends => (HW_Guest_Mem_State => (HW_Guest_Mem_State, Plan, Use_V2_Payload, Cell),
+                 HW_Guest_Ctx_State => (HW_Guest_Ctx_State, Plan, Cell),
+                 Entry_PA_Out       => Plan,
+                 Payload_SHA_Out    => (HW_Guest_Mem_State, Plan, Use_V2_Payload, Cell)),
+     Pre     => Scrub_Plan_Covers_Required_Regions (Plan)
+                and then (not Ghost_Boot_Published or else Ghost_Lock_Held),
+     Post    => Ghost_Payload_Map =
+                  (Ghost_Payload_Map'Old with delta Cell => True)
+                and then Ghost_Payload_Loaded (Cell)
+                and then Entry_PA_Out =
+                           Expected_Cell_Frame_PA (Current_Target_Arch, Plan.Code_Frame)
+                and then (Entry_PA_Out mod Frame_Size_Bytes) = 0
+                and then Is_4K_Aligned_48Bit_PA (Entry_PA_Out);
+
+   --  ======================================================================
+   --  6. Hardware World-Switch Step & Deterministic Fail-Safe Poweroff
+   --  ======================================================================
    procedure HW_Run_Guest_Step
      (Cell      : Cell_ID;
       Ret_Val0  : Unsigned_64;
       Ret_Val1  : Unsigned_64;
-      Exit_Info : out Guest_Exit_Info);
+      Exit_Info : out Guest_Exit_Info)
+   with
+     Global  => (In_Out   => (HW_Guest_Ctx_State, HW_Guest_Mem_State),
+                 Input    => HW_MMU_State,
+                 Proof_In => (HW_Platform_State, HW_Lock_State)),
+     Depends => (HW_Guest_Ctx_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1),
+                 HW_Guest_Mem_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1),
+                 Exit_Info          => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1)),
+     Pre     => not Ghost_Lock_Held
+                and then Ghost_Boot_Published
+                and then Ghost_S2_Installed (Cell)
+                and then Ghost_Payload_Loaded (Cell),
+     Post    => Ghost_Payload_Map = Ghost_Payload_Map'Old;
 
    procedure HW_Poweroff
-     with No_Return;
+   with
+     Global => null,
+     No_Return;
 
 end NakedHyper_HW;

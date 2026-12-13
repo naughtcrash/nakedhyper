@@ -196,6 +196,12 @@ _el2_ap_entry:
     msr     cntvoff_el2, xzr
     isb
 
+    /* Reject out-of-range Core_ID (>= 16 or == 0) before stack offset shift */
+    cmp     x19, #1
+    b.lo    1f
+    cmp     x19, #15
+    b.hi    1f
+
     bl      .Lenable_el2_mmu
 
     ldr     x1, =ap_stacks_base
@@ -258,6 +264,25 @@ nh_arm64_smc:
 .global nh_arm64_icache_sync
 nh_arm64_icache_sync:
     dsb     ish
+    ic      ialluis
+    dsb     ish
+    isb
+    ret
+
+/* void nh_arm64_sync_code_range(uint64_t start_pa, uint64_t byte_len):
+ * Cleans D-cache lines to PoU (dc cvau) across [start_pa, start_pa + byte_len),
+ * then broadcasts Inner-Shareable I-cache invalidation (ic ialluis).
+ */
+.global nh_arm64_sync_code_range
+nh_arm64_sync_code_range:
+    add     x1, x0, x1
+    bic     x0, x0, #63
+1:  cmp     x0, x1
+    b.hs    2f
+    dc      cvau, x0
+    add     x0, x0, #64
+    b       1b
+2:  dsb     ish
     ic      ialluis
     dsb     ish
     isb
@@ -389,20 +414,28 @@ vector_table_el2:
     .balign 0x80
     b       .Lel2_lower_sync
     .balign 0x80
-    b       .Lel2_lower_sync
+    b       .Lel2_lower_async
     .balign 0x80
-    b       .Lel2_lower_sync
+    b       .Lel2_lower_async
     .balign 0x80
-    b       .Lel2_lower_sync
+    b       .Lel2_lower_async
 
-    /* Lower EL (AArch32 - unused/trapped) */
+    /* Lower EL (AArch32 - unused/trapped as unexpected fault) */
     .balign 0x80
     b       .Lel2_lower_sync
     .balign 0x80
-    b       .Lel2_lower_sync
+    b       .Lel2_lower_async
     .balign 0x80
-    b       .Lel2_lower_sync
+    b       .Lel2_lower_async
     .balign 0x80
+    b       .Lel2_lower_async
+
+.Lel2_lower_async:
+    /* Asynchronous IRQ/FIQ/SError from Lower EL does not update ESR_EL2;
+     * zero ESR_EL2 (EC = 0x00 = Unknown/Unexpected Trap, never EC=0x16 HVC!)
+     * before saving full guest context so Decode_ARM64_Guest_Exit quarantines cleanly.
+     */
+    msr     esr_el2, xzr
     b       .Lel2_lower_sync
 
 .Lel2_lower_sync:
