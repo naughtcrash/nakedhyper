@@ -1,0 +1,7 @@
+library project Sparknacl_Extern is
+   for Externally_Built use "true";
+   for Library_Name use "sparknacl";
+   for Library_Kind use "static";
+   for Source_Dirs use ("../../crypto/sparknacl");
+   for Library_Dir use "lib_nacl";
+end Sparknacl_Extern;

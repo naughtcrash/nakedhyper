@@ -1,0 +1,182 @@
+name: NakedHyper 7-Gate Formal & Bare-Metal Hypervisor CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spark-formal-proofs:
+    name: "SPARK Formal Proof (8 Units, 380/380 VCs, 0 Unproved)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout NakedHyper & NakedCore Submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache Alire GNATprove Toolchain & Why3 Sessions
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/alr
+            ~/.local/share/alire
+            ~/.alire
+            verification/spark/obj/gnatprove
+          key: nakedhyper-spark-v1-${{ hashFiles('verification/spark/*.gpr', 'src/core/*') }}
+          restore-keys: |
+            nakedhyper-spark-v1-
+
+      - name: Install Alire, GNAT Native, GPRbuild & GNATprove
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unzip curl ca-certificates
+          mkdir -p "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$HOME/.alire/bin:$PATH"
+
+          if [[ ! -x "$HOME/.local/bin/alr" ]]; then
+            curl -fsSL -o /tmp/alr.zip \
+              https://github.com/alire-project/alire/releases/download/v2.1.1/alr-2.1.1-bin-x86_64-linux.zip
+            unzip -q -o /tmp/alr.zip -d /tmp/alr-unpack
+            cp /tmp/alr-unpack/bin/alr "$HOME/.local/bin/alr"
+            chmod +x "$HOME/.local/bin/alr"
+          fi
+
+          if ! find "$HOME/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" 2>/dev/null | grep -q .; then
+            alr -n toolchain --select gnat_native=14.2.1 gprbuild || alr -n toolchain --select gnat_native gprbuild
+          fi
+          if [[ ! -x "$HOME/.alire/bin/gnatprove" ]]; then
+            alr -n install --prefix="$HOME/.alire" gnatprove=14.1.1 || alr -n install --prefix="$HOME/.alire" gnatprove
+          fi
+
+      - name: Prove All 8 Separation Kernel Units (Z3 + cvc5 + Alt-Ergo, Zero Unproved)
+        run: |
+          GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
+          GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
+          export PATH="${HOME}/.alire/bin:${GNAT_NATIVE_DIR}/bin:${GPRBUILD_DIR}/bin:${PATH}"
+
+          rm -f verification/spark/obj/gnatprove/*.ali
+          gprbuild -p -P verification/spark/sparknacl_build.gpr -j0
+          gnatprove -P verification/spark/nakedhyper_spark.gpr -j0 --counterexamples=off --report=fail
+          head -n 25 verification/spark/obj/gnatprove/gnatprove.out
+          awk '/^Total/ { if ($NF != ".") { print "ERROR: Unproved VCs remain!"; exit 1 } }' \
+            verification/spark/obj/gnatprove/gnatprove.out
+          echo "[PASS] GNATprove: 100% of verification conditions proved (ZERO unproved)!"
+
+  tla-model-checking:
+    name: "TLA+ TLC (SpatialIsolation, CellLifecycleAndRestart, NakedBusIPC)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout NakedHyper
+        uses: actions/checkout@v4
+
+      - name: Cache TLA+ Tools JAR
+        uses: actions/cache@v4
+        with:
+          path: ~/tla-cache
+          key: nakedhyper-tla-v1
+
+      - name: Run Exhaustive TLC Model Check (All 3 Specs)
+        run: |
+          mkdir -p "$HOME/tla-cache"
+          if [[ ! -f "$HOME/tla-cache/tla2tools.jar" ]]; then
+            curl -fsSL -o "$HOME/tla-cache/tla2tools.jar" \
+              https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          fi
+          cd verification/tla
+          for spec in SpatialIsolation.tla CellLifecycleAndRestart.tla NakedBusIPC.tla; do
+            echo "=== Running TLC on ${spec} ==="
+            java -XX:+UseParallelGC -cp "$HOME/tla-cache/tla2tools.jar" tlc2.TLC -workers auto -cleanup "${spec}"
+          done
+
+  baremetal-el2-and-svm-suite:
+    name: "Bare-Metal ARM64 EL2 (VTTBR_EL2) & x86-64 AMD-V SVM (NPT) Suites"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout NakedHyper & NakedCore Submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install QEMU (x86-64 & ARM64) & GRUB2 Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 \
+            qemu-system-arm \
+            grub-common \
+            grub-pc-bin \
+            grub-efi-amd64-bin \
+            xorriso \
+            mtools \
+            unzip \
+            curl \
+            ca-certificates \
+            python3
+
+      - name: Cache Alire Native & Bare-Metal x86_64-elf + aarch64-elf Toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/alr
+            ~/.local/share/alire
+          key: nakedhyper-multiarch-toolchains-v1
+
+      - name: Install Alire, GNAT Native, GPRbuild & Freestanding x86_64-elf + aarch64-elf
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+
+          if [[ ! -x "$HOME/.local/bin/alr" ]]; then
+            curl -fsSL -o /tmp/alr.zip \
+              https://github.com/alire-project/alire/releases/download/v2.1.1/alr-2.1.1-bin-x86_64-linux.zip
+            unzip -q -o /tmp/alr.zip -d /tmp/alr-unpack
+            cp /tmp/alr-unpack/bin/alr "$HOME/.local/bin/alr"
+            chmod +x "$HOME/.local/bin/alr"
+          fi
+
+          if ! find "$HOME/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" 2>/dev/null | grep -q .; then
+            alr -n toolchain --select gnat_native=14.2.1 gprbuild || alr -n toolchain --select gnat_native gprbuild
+          fi
+          if ! find "$HOME/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_x86_64_elf*" 2>/dev/null | grep -q .; then
+            alr -n toolchain --select gnat_x86_64_elf
+          fi
+          if ! find "$HOME/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_aarch64_elf*" 2>/dev/null | grep -q .; then
+            alr -n toolchain --select gnat_aarch64_elf
+          fi
+
+      - name: Run Host Unit/Property/Fuzz Suite (15,100 Checks) & Both Bare-Metal Hypervisor Suites
+        run: |
+          GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
+          GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
+          export PATH="${GNAT_NATIVE_DIR}/bin:${GPRBUILD_DIR}/bin:${PATH}"
+
+          gprbuild -p -P tests/nakedhyper_host_tests.gpr -j0
+          ./tests/bin/test_nakedhyper_suite
+
+          ./tools/build_baremetal.sh
+          python3 ./tools/test_baremetal_hypervisor.py aarch64
+          python3 ./tools/test_baremetal_hypervisor.py x86_64
+
+      - name: Upload Signed Bare-Metal Type-1 Hypervisor Images (x86-64 & ARM64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nakedhyper-signed-baremetal-images
+          path: |
+            boot/build/nakedhyper.elf
+            boot/build/nakedhyper.elf.manifest
+            boot/build/nakedhyper.iso
+            boot/build/aarch64/nakedhyper.elf
+            boot/build/aarch64/nakedhyper.elf.manifest
+            boot/build/aarch64/nakedhyper.img

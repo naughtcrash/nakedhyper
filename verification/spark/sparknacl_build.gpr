@@ -1,0 +1,11 @@
+library project Sparknacl_Build is
+   for Library_Name use "sparknacl";
+   for Library_Kind use "static";
+   for Source_Dirs use ("../../crypto/sparknacl");
+   for Object_Dir use "obj_nacl";
+   for Library_Dir use "lib_nacl";
+
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-O2", "-gnatp");
+   end Compiler;
+end Sparknacl_Build;

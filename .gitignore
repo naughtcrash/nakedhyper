@@ -1,0 +1,19 @@
+# Build & verification artifacts
+**/obj/
+**/obj_*/
+**/obj_nacl/
+**/lib_nacl/
+**/bin/
+boot/build/
+verification/tla/states/
+verification/tla/*_TTrace_*
+*.o
+*.a
+*.ali
+*.bexch
+*.iso
+*.img
+*.elf
+*.bin
+*.manifest
+.DS_Store

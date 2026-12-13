@@ -1,0 +1,50 @@
+with "../vendor/nakedcore/nakedcore.gpr";
+
+project NakedHyper_X86_64 is
+   for Languages use ("Ada", "Asm_Cpp");
+
+   for Source_Dirs use
+     ("../src/core",
+      "../crypto/sparknacl",
+      "../src/arch",
+      "../src/arch/x86_64",
+      "../src/hypervisor",
+      ".");
+
+   for Object_Dir use "obj_x86_64";
+   for Exec_Dir use "build";
+   for Main use ("nakedhyper_main.adb");
+
+   package Builder is
+      for Executable ("nakedhyper_main.adb") use "nakedhyper.elf";
+   end Builder;
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022",
+         "-O2",
+         "-mno-red-zone",
+         "-mcmodel=kernel",
+         "-fno-pic",
+         "-fno-pie",
+         "-ffunction-sections",
+         "-fdata-sections",
+         "-gnatp",
+         "-gnatec=" & Project'Project_Dir & "../vendor/nakedcore/runtime/gnat.adc");
+      for Default_Switches ("Asm_Cpp") use
+        ("-mno-red-zone", "-fno-pic", "-fno-pie");
+   end Compiler;
+
+   package Binder is
+      for Default_Switches ("Ada") use ("-minimal");
+   end Binder;
+
+   package Linker is
+      for Default_Switches ("Ada") use
+        ("-T", NakedCore.Linker_Script,
+         "-nostdlib",
+         "-Wl,--gc-sections",
+         "-Wl,--build-id=none",
+         "-Wl,-z,max-page-size=4096");
+   end Linker;
+end NakedHyper_X86_64;

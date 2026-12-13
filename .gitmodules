@@ -1,0 +1,3 @@
+[submodule "vendor/nakedcore"]
+	path = vendor/nakedcore
+	url = https://github.com/naughtcrash/nakedcore.git

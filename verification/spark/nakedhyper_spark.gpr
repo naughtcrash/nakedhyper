@@ -1,0 +1,20 @@
+with "sparknacl_extern.gpr";
+
+project NakedHyper_SPARK is
+   for Source_Dirs use ("../../src/core");
+   for Object_Dir use "obj";
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022", "-gnato", "-gnata", "-gnatwa");
+   end Compiler;
+
+   package Prove is
+      for Proof_Switches ("Ada") use
+        ("--level=2",
+         "--prover=z3,cvc5,altergo",
+         "--timeout=30",
+         "--counterexamples=off",
+         "--warnings=continue");
+   end Prove;
+end NakedHyper_SPARK;
