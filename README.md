@@ -2,20 +2,42 @@
 
 [![NakedHyper Formal, TCB-Minimization & Bare-Metal Hypervisor CI](https://github.com/naughtcrash/nakedhyper/actions/workflows/ci.yml/badge.svg)](https://github.com/naughtcrash/nakedhyper/actions/workflows/ci.yml)
 
-**Formally Verified, Bare-Metal Type-1 Static Partitioning Separation Hypervisor (`x86-64` & `ARM64`)**  
-*No OS. No Dom0. Just silicon isolation.*
+**Formally Verified, Bare-Metal Type-1 Partitioning Separation Hypervisor (`x86-64` & `ARM64`)**  
+*No OS. No Dom0. Dedicated cores or deterministic fractional CPU temporal partitioning.*
 
 > [!WARNING]
 > **Research Prototype — Not for Production Use.**  
-> NakedHyper is an experimental systems and formal-verification research project in the `Naked*` ecosystem (`NakedCore`, `NakedHyper`, `NakedKV`). It has not undergone an external third-party security audit or physical production server silicon burn-in, and still trusts two `SPARK_Mode => Off` hardware bodies (611 ELOC), 485 ELOC of hypervisor assembly (partially machine-checked), the linked NakedCore x86-64 layer and RTS, and the hardware/firmware assumptions H1–H11 in [docs/HARDWARE_TRUST_CONTRACTS.md](docs/HARDWARE_TRUST_CONTRACTS.md). It has been executed only under QEMU, not on physical hardware. Do **not** deploy NakedHyper in safety-critical or production environments.
+> NakedHyper is an experimental systems and formal-verification research project in the `Naked*` ecosystem (`NakedCore`, `NakedHyper`, `NakedKV`). It has not undergone an external third-party security audit or physical production server silicon burn-in, and still trusts two `SPARK_Mode => Off` hardware bodies (933 ELOC), 624 ELOC of hypervisor assembly (partially machine-checked), the linked NakedCore x86-64 layer and RTS, and the hardware/firmware assumptions in [docs/HARDWARE_TRUST_CONTRACTS.md](docs/HARDWARE_TRUST_CONTRACTS.md). It has been executed only under QEMU, not on physical hardware. Do **not** deploy NakedHyper in safety-critical or production environments.
 
 ---
 
 ## Overview
 
-**NakedHyper** is a `149–201 KiB` Type-1 static partitioning separation hypervisor implemented in **SPARK 2014 (Ada 2022)** on top of **[NakedCore](https://github.com/naughtcrash/nakedcore)** (`vendor/nakedcore`) and freestanding **`SPARKNaCl 4.0.1`** cryptography.
+**NakedHyper** is a `137–142 KiB` Type-1 separation hypervisor implemented in **SPARK 2014 (Ada 2022)** on top of **[NakedCore](https://github.com/naughtcrash/nakedcore)** (`vendor/nakedcore`) and freestanding **`SPARKNaCl 4.0.1`** cryptography.
 
-Unlike traditional hypervisors (`KVM/QEMU`, `Xen`, `ESXi`) that depend on a multi-million-line Linux `Dom0` host OS, emulate 1980s legacy PC peripherals, and time-slice overcommitted virtual CPUs, **NakedHyper** is purpose-built to run multiple isolated `Naked*` appliances (`NakedKV`, `NakedDNS`, `NakedProxy`, `NakedKMS`, `NakedMQ`, `NakedSQL`) simultaneously on a single physical machine **with zero Linux, zero vCPU time-slicing jitter, hardware-enforced second-level MMU isolation, and independent per-module restart & live hot-upgrades** (QEMU TCG: restart p50 ≈ 22–27 ms, upgrade with full 2 MiB scrub p50 ≈ 46–56 ms; see [docs/PERFORMANCE_COMPARISON.md](docs/PERFORMANCE_COMPARISON.md)):
+Unlike traditional hypervisors (`KVM/QEMU`, `Xen`, `ESXi`) that depend on a multi-million-line Linux `Dom0` host OS, emulate 1980s legacy PC peripherals, and run general-purpose schedulers, **NakedHyper** runs multiple isolated `Naked*` appliances (`NakedKV`, `NakedDNS`, `NakedProxy`, `NakedKMS`, `NakedMQ`, `NakedSQL`) directly on bare metal in two configurable per-core modes:
+
+- **Dedicated Mode (`Core_Dedicated`):** Existing 1-to-1 physical-core pinning with zero periodic timer or context-switching overhead (`dispatches=0`, `preempts=0`, `ctx_ticks=0`, `sched_ticks=0`).
+- **Fractional Mode (`Core_Fractional`):** Deterministic temporal partitioning (`0.01` to `1.00` CPU per single-vCPU cell in `0.01` increments, up to 100 cells per core) with fixed-point/integer tick accounting, admission control rejecting overcommitment, hardware-enforced timer preemption (ARM64 `CNTHP_TVAL_EL2` / GICv2 SGI, x86-64 AMD-V `INTERCEPT_INTR` / LAPIC timer), full FP/SIMD/SSE context preservation (`v0–v31` / `FXSAVE64`), strict quota mode by default, and optional work-conserving mode disabled by default. Both modes can operate simultaneously on distinct physical cores.
+
+Example configuration ([configs/example_fractional_mixed.yaml](configs/example_fractional_mixed.yaml), validated via `python3 tools/nakedhyper_cfg.py`):
+
+```yaml
+physical_core: 1
+scheduling:
+  mode: fractional
+  period_us: 1000
+  cells:
+    - name: NakedKV
+      cpu: 0.50
+    - name: NakedDNS
+      cpu: 0.10
+    - name: NakedWeb
+      cpu: 0.20
+  hypervisor_reserve: 0.05
+```
+
+See [ADR 001](docs/ADR_001_FRACTIONAL_CPU_ALLOCATION.md), [Formal Spec](docs/FRACTIONAL_CPU_FORMAL_SPEC.md), and [Fractional Benchmark Report](docs/FRACTIONAL_BENCHMARK_REPORT.md).
 
 1. **1-to-1 Physical Core Pinning (`x86-64 AMD-V SVM` & `ARMv8-A EL2`):**
    - Core `0` runs the signed hypervisor control plane; physical cores `1..N` map 1-to-1 to isolated guest cells (`Cell_Owns_Core`, proved strictly disjoint by `Theorem_Disjoint_Core_Pinning`).
@@ -38,21 +60,21 @@ Unlike traditional hypervisors (`KVM/QEMU`, `Xen`, `ESXi`) that depend on a mult
 
 | Evidence | Scope | Result |
 |---|---|---|
-| **Proved (GNATprove 14.1.1, Z3 + cvc5 + Alt-Ergo, level 2)** | 14 units: `src/core`, `src/arch/nakedhyper_arch_spec`, `src/arch/nakedhyper_hw.ads` (contract-only), `src/hypervisor/*`, `boot/nakedhyper_main`, build config. **Both** `production` and `diagnostic` profiles | 1,041 / 1,041 VCs, 0 unproved, 0 justified, 0 `pragma Assume`. AoRTE plus functional contracts. 8 specification mutants caught by the expected check, with clean control proofs |
-| **Machine-checked assembly (SMT over disassembled objects)** | `nh_x86_svm_vmrun`, `nh_el2_run_guest` + EL2 vectors (instruction-level); `svm_enable`/CPUID, cache-range/AP-stack guard, boot Stage-1 W^X (semantic models) | 6 theorems `unsat`, 2 sabotage mutants `sat`. VMRUN/ERET treated as havoc; see [docs/ASSEMBLY_VERIFICATION_REPORT.md](docs/ASSEMBLY_VERIFICATION_REPORT.md) |
-| **Model-checked (TLC)** | `SpatialIsolation`, `CellLifecycleAndRestart`, `NakedBusIPC`, `MultiCoreRestartAndExecution` (restart/execution races, stale exits, epochs, upgrade atomicity) | 636,863 states generated (82,262 distinct), 0 violations, safety + liveness under documented fairness. Traceability to SPARK, **not** refinement |
-| **Tested** | Host suite (23,899 assertions incl. 5,000-step lease/restart race stress & RAM-hash fault injection); QEMU ARM64 EL2 + x86-64 AMD-V: production, 25-cycle concurrent restart stress, diagnostic fault containment | All pass |
-| **Assumed** | Hardware Stage-2/NPT enforcement, identity map, lock atomicity & memory ordering, cache/TLB maintenance, PSCI/platform, compiler/RTS, SPARKNaCl, stack bounds, guest trap-back | H1–H11 in [docs/HARDWARE_TRUST_CONTRACTS.md](docs/HARDWARE_TRUST_CONTRACTS.md) |
-| **Unverified (trusted, ratcheted by `tcb-minimization`)** | `src/arch/{aarch64,x86_64}/nakedhyper_hw.adb` (611 ELOC), `el2_boot.S` + `svm_lowlevel.S` (485 ELOC), NakedCore x86-64 layer + RTS (3,838 Ada / 482 asm ELOC) | Budget: [verification/tcb_budget.json](verification/tcb_budget.json) |
+| **Proved (GNATprove 14.1.1, Z3 + cvc5 + Alt-Ergo, level 2)** | 16 units incl. `nakedhyper_sched`, `nakedhyper_hw_policy`, `nakedhyper_arch_spec`, `nakedhyper_hw.ads`, `nakedhyper_runtime_core`, `nakedhyper_runtime`. **Both** `production` and `diagnostic` profiles | 1,834 / 1,834 VCs (535 flow, 1,299 proved), 0 unproved, 0 justified, 0 `pragma Assume`. 12/12 specification mutants caught with clean control proofs |
+| **Machine-checked assembly (SMT over disassembled objects)** | `nh_x86_svm_vmrun`, `nh_el2_run_guest`, EL2 sync/IRQ preemption vectors, preemption timers & FP/SIMD/FXSAVE ctx (instruction-level + semantic models) | 8 theorems `unsat`, 3 sabotage mutants `sat`. VMRUN/ERET treated as havoc; see [docs/ASSEMBLY_VERIFICATION_REPORT.md](docs/ASSEMBLY_VERIFICATION_REPORT.md) |
+| **Model-checked (TLC)** | `SpatialIsolation`, `CellLifecycleAndRestart`, `NakedBusIPC`, `MultiCoreRestartAndExecution`, `TemporalPartitioningAndPreemption` | 2,560,503 states generated (226,118 distinct), 0 violations, safety + liveness under documented fairness |
+| **Tested** | Host suite (23,899 assertions) + fractional scheduler suite (2,925 assertions); QEMU ARM64 EL2 + x86-64 AMD-V dedicated & fractional A/B/C scenarios (incl. `100 × 0.01` density, non-cooperative IRQ-masked guests, live restart & Stage-2 fault containment) | All pass |
+| **Assumed** | Hardware Stage-2/NPT enforcement, identity map, lock atomicity & memory ordering, timer delivery latency, cache/TLB maintenance, PSCI/platform, compiler/RTS, SPARKNaCl, stack bounds | [docs/HARDWARE_TRUST_CONTRACTS.md](docs/HARDWARE_TRUST_CONTRACTS.md) |
+| **Unverified (trusted, ratcheted by `tcb-minimization`)** | `src/arch/{aarch64,x86_64}/nakedhyper_hw.adb` (933 ELOC), `el2_boot.S` + `svm_lowlevel.S` (624 ELOC), NakedCore x86-64 layer + RTS (3,838 Ada / 482 asm ELOC); **8,265** verified Ada ELOC | Budget: [verification/tcb_budget.json](verification/tcb_budget.json) |
 
-Known residual limitations: no preemption intercept, so a non-yielding guest cannot be restarted and the restart fails closed (L-1); no hardware IOMMU (L-2); only QEMU has been tested (L-4). Full details are in [docs/TCB_MINIMIZATION_REPORT.md](docs/TCB_MINIMIZATION_REPORT.md) and [docs/SECURITY_INVARIANTS.md](docs/SECURITY_INVARIANTS.md).
+Known residual limitations: no hardware IOMMU (L-2); physical silicon timing validation & Linux KVM/Firecracker comparison remain pending hardware access (L-4); QEMU TCG software timer delivery exhibits ~1–3 ms jitter (see [docs/FRACTIONAL_BENCHMARK_REPORT.md](docs/FRACTIONAL_BENCHMARK_REPORT.md)).
 
 ### CI gates (`./tools/ci_verify_all.sh`, `.github/workflows/ci.yml`)
 
 1. RTS build
-2. GNATprove (both profiles) + mutation tests
-3. TLC (4 specs)
-4. Host suite
+2. GNATprove (16 units, both profiles) + mutation tests
+3. TLC (5 specs)
+4. Host suite + fractional scheduler suite
 5. Bare-metal build + W^X / key audit
 6. Assembly ISA proofs
 7. **`tcb-minimization`** gate + self-test

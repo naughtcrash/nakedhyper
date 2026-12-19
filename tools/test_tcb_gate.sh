@@ -29,7 +29,7 @@ printf 'pragma SPARK_Mode (On);\nprocedure ZZ is S : constant String := "NAKEDHY
 printf '.text\nnop\n' > src/arch/x86_64/zz_probe.S; expect_reject "new assembly file"
 echo 'procedure Q with Import, Convention => C;' >> "${HW}"; expect_reject "new imported routine"
 echo 'function UC is new Ada.Unchecked_Conversion (Integer, Integer);' >> "${HW}"; expect_reject "new Unchecked_Conversion"
-sed -i 's/("-gnat2022"/("-gnatp", "-gnat2022"/' "${GPR}"; expect_reject "global -gnatp"
+python3 -c 'from pathlib import Path; p = Path("'"${GPR}"'"); p.write_text(p.read_text().replace("(\"-gnat2022\"", "(\"-gnatp\", \"-gnat2022\""))'; expect_reject "global -gnatp"
 
 if [[ ${fail} -eq 0 ]]; then
   ${GATE} > /dev/null || { echo "[FAIL] final clean gate check failed"; exit 1; }

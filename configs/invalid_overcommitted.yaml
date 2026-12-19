@@ -1,0 +1,14 @@
+# Invalid Overcommitted Configuration (0.50 + 0.30 + 0.20 + 0.05 reserve = 1.05 > 1.00 CPU)
+# Must be rejected by admission control!
+physical_core: 1
+scheduling:
+  mode: fractional
+  period_us: 1000
+  cells:
+    - name: CellA
+      cpu: 0.50
+    - name: CellB
+      cpu: 0.30
+    - name: CellC
+      cpu: 0.20
+  hypervisor_reserve: 0.05

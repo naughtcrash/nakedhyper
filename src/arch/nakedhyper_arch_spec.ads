@@ -13,12 +13,17 @@ package NakedHyper_Arch_Spec is
    HC_Heartbeat_Poll : constant Unsigned_64 := 1;
    HC_Bus_Send       : constant Unsigned_64 := 2;
    HC_Bus_Recv       : constant Unsigned_64 := 3;
+   HC_Sched_Yield    : constant Unsigned_64 := 4;
+   HC_Sched_Block    : constant Unsigned_64 := 5;
 
-   Action_Continue          : constant Unsigned_64 := 0;
-   Action_Inject_Rogue_Read : constant Unsigned_64 := 16#BAD0_ACC5#;
+   Action_Continue           : constant Unsigned_64 := 0;
+   Action_Inject_Rogue_Read  : constant Unsigned_64 := 16#BAD0_ACC5#;
+   Action_Enter_NonCoop_Spin : constant Unsigned_64 := 16#5E1F_1009#;
 
    type Guest_Exit_Kind is
      (Exit_Hypercall,
+      Exit_Timer_Preempt,
+      Exit_Guest_Halt_Yield,
       Exit_Stage2_Violation,
       Exit_Unexpected_Trap);
 
@@ -46,9 +51,19 @@ package NakedHyper_Arch_Spec is
    type ARM64_Guest_Ctx is array (ARM64_Ctx_Index) of Unsigned_64
      with Alignment => 64;
 
+   --  Extended ARM64 Guest Context (32 x 128b NEON Q0..Q31 + FPCR/FPSR + 16 EL1 sysregs)
+   subtype ARM64_Ext_Ctx_Index is Natural range 0 .. 81;
+   type ARM64_Ext_Guest_Ctx is array (ARM64_Ext_Ctx_Index) of Unsigned_64
+     with Alignment => 64;
+
    subtype X86_GPR_Index is Natural range 0 .. 15;
    type X86_Guest_GPRs is array (X86_GPR_Index) of Unsigned_64
      with Alignment => 64;
+
+   --  512-Byte 16B-Aligned x87/MMX/SSE/SIMD Save Area (FXSAVE64 / FXRSTOR64)
+   subtype X86_FXSAVE_Index is Natural range 0 .. 511;
+   type X86_FXSAVE_Area is array (X86_FXSAVE_Index) of Byte
+     with Alignment => 16;
 
    Pages_4K_Per_Frame       : constant := 512; --  512 x 4 KiB = 2 MiB frame
    Arena_Preserved_Pages_4K : constant := 1;   --  First 4 KiB persistent arena
@@ -60,9 +75,16 @@ package NakedHyper_Arch_Spec is
    X86_Guest_PDPT_Page_4K   : constant := 509; --  +0x1FD000
    X86_Guest_PD_Page_4K     : constant := 510; --  +0x1FE000
 
-   --  ARM64 Guest Stack offset inside Data_Frame
+   --  ARM64 Guest Stack offset inside Data_Frame & EL2 Preemption IRQ Sentinel
    ARM64_Guest_Stack_Offset : constant Unsigned_64 := 65_536;
    ARM64_SPSR_EL1h_Masked   : constant Unsigned_64 := 16#0000_03C5#;
+   ARM64_EC_EL2_IRQ_Preempt : constant Unsigned_64 := 16#3F#;
+
+   --  AMD-V Hardware Preemption & ASID Constants
+   X86_VMCB_Intercept_Misc1_Preempt : constant Unsigned_32 := 16#8100_0001#; --  INTR | HLT | SHUTDOWN
+   X86_VMCB_Intercept_Misc2_Val     : constant Unsigned_32 := 16#0000_0003#; --  VMRUN | VMMCALL
+   X86_VMCB_VIntr_Masking_Val       : constant Unsigned_64 := 16#0000_0000_0100_0000#;
+   X86_Max_Safe_ASID                : constant Unsigned_32 := 15;
 
    --  AMD-V VMCB Architectural Offsets (AMD64 APM Vol. 2 Appendix B)
    VMCB_Off_Intercept_Misc1 : constant := 16#00C#;
@@ -246,6 +268,14 @@ package NakedHyper_Arch_Spec is
                and then Ctx_Out (34) = Saved_VTTBR
                and then Entry_PA_Out = Frame_To_ARM64_PA (Code_Frame);
 
+   procedure Build_ARM64_Initial_Ext_Context
+     (Ext_Out : out ARM64_Ext_Guest_Ctx)
+   with
+     Global => null,
+     Post   => (for all I in 0 .. 65 => Ext_Out (I) = 0)
+               and then Ext_Out (67) = 16#0000_0000_30D0_0800#
+               and then Ext_Out (79) = 16#0000_0000_0030_0000#;
+
    procedure Prepare_ARM64_Guest_Step
      (Ctx      : in out ARM64_Guest_Ctx;
       Ret_Val0 : Unsigned_64;
@@ -267,6 +297,12 @@ package NakedHyper_Arch_Spec is
                    and then Decode_ARM64_Guest_Exit'Result.Arg0 = Ctx (0)
                    and then Decode_ARM64_Guest_Exit'Result.Arg1 = Ctx (1)
                    and then Decode_ARM64_Guest_Exit'Result.Arg2 = Ctx (2)
+                elsif (Shift_Right (Ctx (35), 26) and 16#3F#) = ARM64_EC_EL2_IRQ_Preempt then
+                   Decode_ARM64_Guest_Exit'Result.Kind = Exit_Timer_Preempt
+                   and then Decode_ARM64_Guest_Exit'Result.Fault_GPA = 0
+                elsif (Shift_Right (Ctx (35), 26) and 16#3F#) = 16#01# then
+                   Decode_ARM64_Guest_Exit'Result.Kind = Exit_Guest_Halt_Yield
+                   and then Decode_ARM64_Guest_Exit'Result.Fault_GPA = 0
                 elsif (Shift_Right (Ctx (35), 26) and 16#3F#) in 16#20# | 16#24# then
                    Decode_ARM64_Guest_Exit'Result.Kind = Exit_Stage2_Violation
                    and then Decode_ARM64_Guest_Exit'Result.Fault_GPA =
@@ -395,14 +431,31 @@ package NakedHyper_Arch_Spec is
                and then (for all I in 1 .. Page_U64_Index'Last => G_PDPT_Out (I) = 0)
                and then (for all I in Max_Frames .. Page_U64_Index'Last => G_PD_Out (I) = 0);
 
+   function Encode_X86_Safe_ASID (Cell : Cell_ID) return Unsigned_32 is
+     (1 + (Unsigned_32 (Cell - 1) mod X86_Max_Safe_ASID))
+   with
+     Global => null,
+     Post   => Encode_X86_Safe_ASID'Result in 1 .. X86_Max_Safe_ASID
+               and then (if Cell <= Positive (X86_Max_Safe_ASID) then
+                            Encode_X86_Safe_ASID'Result = Unsigned_32 (Cell));
+
+   procedure Build_X86_Initial_FXSAVE (FX_Out : out X86_FXSAVE_Area)
+   with
+     Global => null,
+     Post   => FX_Out (0) = 16#7F#
+               and then FX_Out (1) = 16#03#
+               and then FX_Out (24) = 16#80#
+               and then FX_Out (25) = 16#1F#;
+
    function X86_VMCB_Isolation_Safe
      (VMCB : Page_4K_Bytes;
       Cell : Cell_ID) return Boolean
    is
      (VMCB_Read_U64 (VMCB, VMCB_Off_NP_Enable) = 1
-      and then VMCB_Read_U32 (VMCB, VMCB_Off_Guest_ASID) = Unsigned_32 (Cell)
-      and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc1) = 16#8100_0000#
-      and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc2) = 16#0000_0003#);
+      and then VMCB_Read_U32 (VMCB, VMCB_Off_Guest_ASID) = Encode_X86_Safe_ASID (Cell)
+      and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc1) = X86_VMCB_Intercept_Misc1_Preempt
+      and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc2) = X86_VMCB_Intercept_Misc2_Val
+      and then VMCB_Read_U64 (VMCB, VMCB_Off_VIntr) = X86_VMCB_VIntr_Masking_Val);
 
    procedure Build_X86_Initial_VMCB
      (Cell               : Cell_ID;
@@ -434,11 +487,16 @@ package NakedHyper_Arch_Spec is
    with
      Global => null,
      Post   => VMCB_Read_U64 (VMCB, VMCB_Off_RAX) = Ret_Val0
+               and then VMCB (VMCB_Off_TLB_Control) = 1
                and then GPRs (0) = Ret_Val1
                and then VMCB_Read_U64 (VMCB, VMCB_Off_NP_Enable) =
                           VMCB_Read_U64 (VMCB'Old, VMCB_Off_NP_Enable)
                and then VMCB_Read_U64 (VMCB, VMCB_Off_NCR3) =
-                          VMCB_Read_U64 (VMCB'Old, VMCB_Off_NCR3);
+                          VMCB_Read_U64 (VMCB'Old, VMCB_Off_NCR3)
+               and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc1) =
+                          VMCB_Read_U32 (VMCB'Old, VMCB_Off_Intercept_Misc1)
+               and then VMCB_Read_U64 (VMCB, VMCB_Off_VIntr) =
+                          VMCB_Read_U64 (VMCB'Old, VMCB_Off_VIntr);
 
    procedure Decode_X86_Guest_Exit
      (VMCB      : in out Page_4K_Bytes;
@@ -450,6 +508,10 @@ package NakedHyper_Arch_Spec is
                  VMCB_Read_U64 (VMCB'Old, VMCB_Off_NP_Enable)
                and then VMCB_Read_U64 (VMCB, VMCB_Off_NCR3) =
                  VMCB_Read_U64 (VMCB'Old, VMCB_Off_NCR3)
+               and then VMCB_Read_U32 (VMCB, VMCB_Off_Intercept_Misc1) =
+                 VMCB_Read_U32 (VMCB'Old, VMCB_Off_Intercept_Misc1)
+               and then VMCB_Read_U64 (VMCB, VMCB_Off_VIntr) =
+                 VMCB_Read_U64 (VMCB'Old, VMCB_Off_VIntr)
                and then
                (if VMCB_Read_U64 (VMCB'Old, VMCB_Off_Exit_Code) = 16#0081#
                   and then VMCB_Read_U64 (VMCB'Old, VMCB_Off_RIP) <= Unsigned_64'Last - 3
@@ -460,6 +522,16 @@ package NakedHyper_Arch_Spec is
                    and then Exit_Info.Arg2 = GPRs (2)
                    and then VMCB_Read_U64 (VMCB, VMCB_Off_RIP) =
                               VMCB_Read_U64 (VMCB'Old, VMCB_Off_RIP) + 3
+                elsif VMCB_Read_U64 (VMCB'Old, VMCB_Off_Exit_Code) = 16#0060# then
+                   Exit_Info.Kind = Exit_Timer_Preempt
+                   and then VMCB_Read_U64 (VMCB, VMCB_Off_RIP) =
+                              VMCB_Read_U64 (VMCB'Old, VMCB_Off_RIP)
+                elsif VMCB_Read_U64 (VMCB'Old, VMCB_Off_Exit_Code) = 16#0078#
+                  and then VMCB_Read_U64 (VMCB'Old, VMCB_Off_RIP) <= Unsigned_64'Last - 1
+                then
+                   Exit_Info.Kind = Exit_Guest_Halt_Yield
+                   and then VMCB_Read_U64 (VMCB, VMCB_Off_RIP) =
+                              VMCB_Read_U64 (VMCB'Old, VMCB_Off_RIP) + 1
                 elsif VMCB_Read_U64 (VMCB'Old, VMCB_Off_Exit_Code) = 16#0400# then
                    Exit_Info.Kind = Exit_Stage2_Violation
                    and then Exit_Info.Fault_GPA =

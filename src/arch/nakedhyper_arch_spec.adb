@@ -101,6 +101,15 @@ package body NakedHyper_Arch_Spec is
       Entry_PA_Out := Code_PA;
    end Build_ARM64_Initial_Context;
 
+   procedure Build_ARM64_Initial_Ext_Context
+     (Ext_Out : out ARM64_Ext_Guest_Ctx)
+   is
+   begin
+      Ext_Out      := (others => 0);
+      Ext_Out (67) := 16#0000_0000_30D0_0800#; --  SCTLR_EL1 (Stage-1 MMU off, RES1)
+      Ext_Out (79) := 16#0000_0000_0030_0000#; --  CPACR_EL1 (FPEN = 0b11)
+   end Build_ARM64_Initial_Ext_Context;
+
    procedure Prepare_ARM64_Guest_Step
      (Ctx      : in out ARM64_Guest_Ctx;
       Ret_Val0 : Unsigned_64;
@@ -125,6 +134,22 @@ package body NakedHyper_Arch_Spec is
             Arg0      => Ctx (0),
             Arg1      => Ctx (1),
             Arg2      => Ctx (2),
+            Fault_GPA => 0,
+            Syndrome  => ESR);
+      elsif EC = ARM64_EC_EL2_IRQ_Preempt then
+         return
+           (Kind      => Exit_Timer_Preempt,
+            Arg0      => 0,
+            Arg1      => 0,
+            Arg2      => 0,
+            Fault_GPA => 0,
+            Syndrome  => ESR);
+      elsif EC = 16#01# then
+         return
+           (Kind      => Exit_Guest_Halt_Yield,
+            Arg0      => 0,
+            Arg1      => 0,
+            Arg2      => 0,
             Fault_GPA => 0,
             Syndrome  => ESR);
       elsif EC = 16#24# or else EC = 16#20# then
@@ -258,6 +283,15 @@ package body NakedHyper_Arch_Spec is
       end loop;
    end Build_X86_Guest_Identity_PT;
 
+   procedure Build_X86_Initial_FXSAVE (FX_Out : out X86_FXSAVE_Area) is
+   begin
+      FX_Out      := (others => 0);
+      FX_Out (0)  := 16#7F#; --  FCW = 0x037F (all x87 FP exceptions masked, 64b precision)
+      FX_Out (1)  := 16#03#;
+      FX_Out (24) := 16#80#; --  MXCSR = 0x1F80 (all SIMD FP exceptions masked)
+      FX_Out (25) := 16#1F#;
+   end Build_X86_Initial_FXSAVE;
+
    procedure Build_X86_Initial_VMCB
      (Cell               : Cell_ID;
       Code_Frame         : Allocatable_Frame_Index;
@@ -274,12 +308,14 @@ package body NakedHyper_Arch_Spec is
    begin
       VMCB_Out := (others => 0);
 
-      --  Control Area (+0x000..0x3FF)
-      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Intercept_Misc1, 16#8100_0000#); --  HLT | SHUTDOWN
-      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Intercept_Misc2, 16#0000_0003#); --  VMRUN | VMMCALL
-      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Guest_ASID,      Unsigned_32 (Cell));
+      --  Control Area (+0x000..0x3FF):
+      --  INTERCEPT_INTR (bit 0) + V_INTR_MASKING (bit 24 at +0x060) guarantee
+      --  physical timer/IPI preemption even when guest masks RFLAGS.IF = 0 (CLI)!
+      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Intercept_Misc1, X86_VMCB_Intercept_Misc1_Preempt);
+      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Intercept_Misc2, X86_VMCB_Intercept_Misc2_Val);
+      VMCB_Write_U32 (VMCB_Out, VMCB_Off_Guest_ASID,      Encode_X86_Safe_ASID (Cell));
       VMCB_Write_U8  (VMCB_Out, VMCB_Off_TLB_Control,     1);
-      VMCB_Write_U64 (VMCB_Out, VMCB_Off_VIntr,           16#0000_0000_0100_0000#);
+      VMCB_Write_U64 (VMCB_Out, VMCB_Off_VIntr,           X86_VMCB_VIntr_Masking_Val);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_NP_Enable,       1);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_NCR3,            Saved_NCR3);
 
@@ -290,9 +326,9 @@ package body NakedHyper_Arch_Spec is
       VMCB_Set_Segment (VMCB_Out, VMCB_Off_DS, 16#0010#, 16#0C93#, 16#FFFF_FFFF#, 0);
       VMCB_Write_U8  (VMCB_Out, VMCB_Off_CPL,    0);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_EFER,   16#0000_0000_0000_1D00#);
-      VMCB_Write_U64 (VMCB_Out, VMCB_Off_CR4,    16#0000_0000_0000_0020#);
+      VMCB_Write_U64 (VMCB_Out, VMCB_Off_CR4,    16#0000_0000_0000_0620#);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_CR3,    Data_PA + 16#001F_C000#);
-      VMCB_Write_U64 (VMCB_Out, VMCB_Off_CR0,    16#0000_0000_8001_0031#);
+      VMCB_Write_U64 (VMCB_Out, VMCB_Off_CR0,    16#0000_0000_8001_0033#);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_DR7,    16#0000_0000_0000_0400#);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_DR6,    16#0000_0000_FFFF_0FF0#);
       VMCB_Write_U64 (VMCB_Out, VMCB_Off_RFLAGS, 16#0000_0000_0000_0002#);
@@ -316,6 +352,7 @@ package body NakedHyper_Arch_Spec is
    is
    begin
       VMCB_Write_U64 (VMCB, VMCB_Off_RAX, Ret_Val0);
+      VMCB_Write_U8  (VMCB, VMCB_Off_TLB_Control, 1);
       GPRs (0) := Ret_Val1;
    end Prepare_X86_Guest_Step;
 
@@ -336,6 +373,25 @@ package body NakedHyper_Arch_Spec is
             Arg0      => GPRs (4), --  %rdi
             Arg1      => GPRs (3), --  %rsi
             Arg2      => GPRs (2), --  %rdx
+            Fault_GPA => 0,
+            Syndrome  => Exit_Code);
+      elsif Exit_Code = 16#0060# then
+         --  VMEXIT_INTR: Hardware LAPIC Timer / Preemption IPI Intercept
+         Exit_Info :=
+           (Kind      => Exit_Timer_Preempt,
+            Arg0      => 0,
+            Arg1      => 0,
+            Arg2      => 0,
+            Fault_GPA => 0,
+            Syndrome  => Exit_Code);
+      elsif Exit_Code = 16#0078# and then Cur_RIP <= Unsigned_64'Last - 1 then
+         --  VMEXIT_HLT (1-byte instruction F4): Cooperative guest idle/yield
+         VMCB_Write_U64 (VMCB, VMCB_Off_RIP, Cur_RIP + 1);
+         Exit_Info :=
+           (Kind      => Exit_Guest_Halt_Yield,
+            Arg0      => 0,
+            Arg1      => 0,
+            Arg2      => 0,
             Fault_GPA => 0,
             Syndrome  => Exit_Code);
       elsif Exit_Code = 16#0400# then

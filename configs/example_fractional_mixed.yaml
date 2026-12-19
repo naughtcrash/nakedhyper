@@ -1,0 +1,14 @@
+# NakedHyper Fractional CPU Partitioning Example (Section 2 Specification)
+physical_core: 1
+scheduling:
+  mode: fractional
+  period_us: 1000
+  work_conserving: false
+  cells:
+    - name: NakedKV
+      cpu: 0.50
+    - name: NakedDNS
+      cpu: 0.10
+    - name: NakedWeb
+      cpu: 0.20
+  hypervisor_reserve: 0.05

@@ -47,8 +47,14 @@ is
      (Ghost_Payload_Map (Cell))
      with Ghost, Global => HW_Guest_Mem_State;
 
+   function HW_Is_Cell_Ready (Cell : Cell_ID) return Boolean
+   with
+     Global => (Input => (HW_MMU_State, HW_Guest_Mem_State)),
+     Post   => HW_Is_Cell_Ready'Result =
+                 (Ghost_S2_Installed (Cell) and then Ghost_Payload_Loaded (Cell));
+
    --  ======================================================================
-   --  2. Architecture Identification & Platform Bring-Up
+   --  2. Architecture Identification, Monotonic Timers & Platform Bring-Up
    --  ======================================================================
    function Current_Target_Arch return Target_Arch
      with Global => null;
@@ -66,6 +72,26 @@ is
      Post    => Online_Cores in 1 .. Max_Cores
                 and then not Ghost_Boot_Published
                 and then not Ghost_Lock_Held;
+
+   function HW_Get_Timer_Hz return Valid_HW_Timer_Hz
+   with
+     Volatile_Function,
+     Global => HW_Platform_State;
+
+   function HW_Read_Timer_Ticks return Monotonic_Ticks
+   with
+     Volatile_Function,
+     Global => HW_Platform_State,
+     Post   => HW_Read_Timer_Ticks'Result <=
+                 Max_Monotonic_Ticks - 2 * Max_Period_Ticks;
+
+   --  Sends an immediate physical preemption interrupt (GIC SGI / LAPIC IPI)
+   --  to force world-switch exit from a non-cooperative spinning guest core.
+   procedure HW_Send_Preempt_IPI (Target_Core : Guest_Core_ID)
+   with
+     Global  => (In_Out => HW_Platform_State),
+     Depends => (HW_Platform_State => (HW_Platform_State, Target_Core)),
+     Post    => Ghost_Boot_Published = Ghost_Boot_Published'Old;
 
    --  Release-store publication barrier from Core 0 boot setup to AP cores 1..N
    procedure HW_Publish_Boot_Ready
@@ -185,29 +211,90 @@ is
                 and then (Entry_PA_Out mod Frame_Size_Bytes) = 0
                 and then Is_4K_Aligned_48Bit_PA (Entry_PA_Out);
 
+   --  Frame-bounded read of a cell's persistent arena counter (+8 bytes in Data_Frame)
+   --  for non-cooperative workload progress telemetry without raw address access.
+   function HW_Read_Cell_Arena_Counter
+     (Data_Frame : Allocatable_Frame_Index) return Unsigned_64
+   with
+     Volatile_Function,
+     Global => HW_Guest_Mem_State;
+
+   --  Frame-bounded read of a cell's SIMD context integrity sentinel (+16 bytes in Data_Frame).
+   function HW_Read_Cell_SIMD_Status
+     (Data_Frame : Allocatable_Frame_Index) return Unsigned_64
+   with
+     Volatile_Function,
+     Global => HW_Guest_Mem_State;
+
    --  ======================================================================
-   --  6. Hardware World-Switch Step & Deterministic Fail-Safe Poweroff
+   --  6. Hardware World-Switch (Dedicated Unbounded & Timer-Preempted Quantum)
    --  ======================================================================
+   procedure HW_Run_Guest_Quantum
+     (Core              : Guest_Core_ID;
+      Cell              : Cell_ID;
+      Inject_Ret        : Boolean;
+      Ret_Val0          : Unsigned_64;
+      Ret_Val1          : Unsigned_64;
+      Quantum_Ticks     : Budget_Ticks;
+      Guest_Elapsed_Out : out Monotonic_Ticks;
+      Ctx_Overhead_Out  : out Monotonic_Ticks;
+      Exit_Info         : out Guest_Exit_Info)
+   with
+     Global  => (In_Out   => (HW_Guest_Ctx_State, HW_Guest_Mem_State, HW_Platform_State),
+                 Input    => HW_MMU_State,
+                 Proof_In => HW_Lock_State),
+     Depends => (HW_Guest_Ctx_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks),
+                 HW_Guest_Mem_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks),
+                 HW_Platform_State  => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks),
+                 Guest_Elapsed_Out  => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks),
+                 Ctx_Overhead_Out   => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks),
+                 Exit_Info          => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Core, Cell, Inject_Ret, Ret_Val0, Ret_Val1, Quantum_Ticks)),
+     Pre     => not Ghost_Lock_Held
+                and then Ghost_Boot_Published
+                and then Ghost_S2_Installed (Cell)
+                and then Ghost_Payload_Loaded (Cell),
+     Post    => Ghost_Payload_Map = Ghost_Payload_Map'Old
+                and then Ghost_Boot_Published;
+
    procedure HW_Run_Guest_Step
      (Cell      : Cell_ID;
       Ret_Val0  : Unsigned_64;
       Ret_Val1  : Unsigned_64;
       Exit_Info : out Guest_Exit_Info)
    with
-     Global  => (In_Out   => (HW_Guest_Ctx_State, HW_Guest_Mem_State),
+     Global  => (In_Out   => (HW_Guest_Ctx_State, HW_Guest_Mem_State, HW_Platform_State),
                  Input    => HW_MMU_State,
-                 Proof_In => (HW_Platform_State, HW_Lock_State)),
+                 Proof_In => HW_Lock_State),
      Depends => (HW_Guest_Ctx_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
-                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1),
+                                        HW_Platform_State, HW_MMU_State,
+                                        Cell, Ret_Val0, Ret_Val1),
                  HW_Guest_Mem_State => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
-                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1),
+                                        HW_Platform_State, HW_MMU_State,
+                                        Cell, Ret_Val0, Ret_Val1),
+                 HW_Platform_State  => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
+                                        HW_Platform_State, HW_MMU_State,
+                                        Cell, Ret_Val0, Ret_Val1),
                  Exit_Info          => (HW_Guest_Ctx_State, HW_Guest_Mem_State,
-                                        HW_MMU_State, Cell, Ret_Val0, Ret_Val1)),
+                                        HW_Platform_State, HW_MMU_State,
+                                        Cell, Ret_Val0, Ret_Val1)),
      Pre     => not Ghost_Lock_Held
                 and then Ghost_Boot_Published
                 and then Ghost_S2_Installed (Cell)
                 and then Ghost_Payload_Loaded (Cell),
-     Post    => Ghost_Payload_Map = Ghost_Payload_Map'Old;
+     Post    => Ghost_Payload_Map = Ghost_Payload_Map'Old
+                and then Ghost_Boot_Published;
 
    procedure HW_Poweroff
    with

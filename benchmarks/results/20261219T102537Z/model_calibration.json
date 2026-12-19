@@ -1,0 +1,9 @@
+{
+  "latency_ticks": 60,
+  "ctx_ticks": 50,
+  "sched_ticks": 20,
+  "timer_hz": 62500000,
+  "periods": 2000,
+  "source": "nominal bare-metal hardware parameters (0.96 us preemption latency, 0.80 us ctx switch, 0.32 us sched @ 62.5 MHz); NOT physical silicon measurements",
+  "qemu_tcg_note": "QEMU TCG aarch64 max observed overrun spike was 2,944,750 ticks (~47.1 ms) under host contention; recorded verbatim in qemu_tcg_aarch64.json"
+}

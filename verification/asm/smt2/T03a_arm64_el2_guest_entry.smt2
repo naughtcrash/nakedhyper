@@ -41,183 +41,185 @@
 (assert (bvule x0_0 #x000000007ffff000))
 (assert (or (bvule (bvadd x0_0 #x0000000000000138) (bvsub sp_0 #x0000000000000080))
             (bvuge x0_0 (bvadd sp_0 #x0000000000000010))))
-; [entry 0x02c8] d10183ff   sub	sp, sp, #0x60
+; [entry 0x0444] d10183ff   sub	sp, sp, #0x60
 (declare-const sp_1 (_ BitVec 64))
 (assert (= sp_1 (bvsub sp_0 #x0000000000000060)))
-; [entry 0x02cc] a90053f3   stp	x19, x20, [sp]
+; [entry 0x0448] a90053f3   stp	x19, x20, [sp]
 (declare-const mem_2a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_2a (store mem_0 (bvadd sp_1 #x0000000000000000) x19_0)))
 (declare-const mem_2b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_2b (store mem_2a (bvadd sp_1 #x0000000000000008) x20_0)))
-; [entry 0x02d0] a9015bf5   stp	x21, x22, [sp, #16]
+; [entry 0x044c] a9015bf5   stp	x21, x22, [sp, #16]
 (declare-const mem_3a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_3a (store mem_2b (bvadd sp_1 #x0000000000000010) x21_0)))
 (declare-const mem_3b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_3b (store mem_3a (bvadd sp_1 #x0000000000000018) x22_0)))
-; [entry 0x02d4] a90263f7   stp	x23, x24, [sp, #32]
+; [entry 0x0450] a90263f7   stp	x23, x24, [sp, #32]
 (declare-const mem_4a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_4a (store mem_3b (bvadd sp_1 #x0000000000000020) x23_0)))
 (declare-const mem_4b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_4b (store mem_4a (bvadd sp_1 #x0000000000000028) x24_0)))
-; [entry 0x02d8] a9036bf9   stp	x25, x26, [sp, #48]
+; [entry 0x0454] a9036bf9   stp	x25, x26, [sp, #48]
 (declare-const mem_5a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_5a (store mem_4b (bvadd sp_1 #x0000000000000030) x25_0)))
 (declare-const mem_5b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_5b (store mem_5a (bvadd sp_1 #x0000000000000038) x26_0)))
-; [entry 0x02dc] a90473fb   stp	x27, x28, [sp, #64]
+; [entry 0x0458] a90473fb   stp	x27, x28, [sp, #64]
 (declare-const mem_6a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_6a (store mem_5b (bvadd sp_1 #x0000000000000040) x27_0)))
 (declare-const mem_6b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_6b (store mem_6a (bvadd sp_1 #x0000000000000048) x28_0)))
-; [entry 0x02e0] a9057bfd   stp	x29, x30, [sp, #80]
+; [entry 0x045c] a9057bfd   stp	x29, x30, [sp, #80]
 (declare-const mem_7a (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_7a (store mem_6b (bvadd sp_1 #x0000000000000050) x29_0)))
 (declare-const mem_7b (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_7b (store mem_7a (bvadd sp_1 #x0000000000000058) x30_0)))
-; [entry 0x02e4] 910003e1   mov	x1, sp
+; [entry 0x0460] 910003e1   mov	x1, sp
 (declare-const x1_8 (_ BitVec 64))
 (assert (= x1_8 sp_1))
-; [entry 0x02e8] f9009801   str	x1, [x0, #304]
+; [entry 0x0464] f9009801   str	x1, [x0, #304]
 (declare-const mem_9 (Array (_ BitVec 64) (_ BitVec 64)))
 (assert (= mem_9 (store mem_7b (bvadd x0_0 #x0000000000000130) x1_8)))
-; [entry 0x02ec] d51cd040   msr	tpidr_el2, x0
+; [entry 0x0468] d51cd040   msr	tpidr_el2, x0
 (declare-const sys_tpidr_el2_10 (_ BitVec 64))
 (assert (= sys_tpidr_el2_10 x0_0))
-; [entry 0x02f0] d2a00601   mov	x1, #0x300000
+; [entry 0x046c] d2a00601   mov	x1, #0x300000
 (declare-const x1_11 (_ BitVec 64))
 (assert (= x1_11 #x0000000000300000))
-; [entry 0x02f4] d5181041   msr	cpacr_el1, x1
+; [entry 0x0470] d5181041   msr	cpacr_el1, x1
 (declare-const sys_cpacr_el1_12 (_ BitVec 64))
 (assert (= sys_cpacr_el1_12 x1_11))
-; [entry 0x02f8] 580070c1   ldr	x1, 1110 <vector_table_el2+0x910>
+; [entry 0x0474] 58006561   ldr	x1, 1120 <vector_table_el2+0x920>
 (declare-const x1_13 (_ BitVec 64))
 (assert (= x1_13 #x0000000030d00800))
-; [entry 0x02fc] d5181001   msr	sctlr_el1, x1
+; [entry 0x0478] d5181001   msr	sctlr_el1, x1
 (declare-const sys_sctlr_el1_14 (_ BitVec 64))
 (assert (= sys_sctlr_el1_14 x1_13))
-; [entry 0x0300] f9407c01   ldr	x1, [x0, #248]
+; [entry 0x047c] f9407c01   ldr	x1, [x0, #248]
 (declare-const x1_15 (_ BitVec 64))
 (assert (= x1_15 (select mem_9 (bvadd x0_0 #x00000000000000f8))))
-; [entry 0x0304] d51c4101   msr	sp_el1, x1
+; [entry 0x0480] d51c4101   msr	sp_el1, x1
 (declare-const sys_sp_el1_16 (_ BitVec 64))
 (assert (= sys_sp_el1_16 x1_15))
-; [entry 0x0308] f9408001   ldr	x1, [x0, #256]
+; [entry 0x0484] f9408001   ldr	x1, [x0, #256]
 (declare-const x1_17 (_ BitVec 64))
 (assert (= x1_17 (select mem_9 (bvadd x0_0 #x0000000000000100))))
-; [entry 0x030c] d51c4021   msr	elr_el2, x1
+; [entry 0x0488] d51c4021   msr	elr_el2, x1
 (declare-const sys_elr_el2_18 (_ BitVec 64))
 (assert (= sys_elr_el2_18 x1_17))
-; [entry 0x0310] f9408401   ldr	x1, [x0, #264]
+; [entry 0x048c] f9408401   ldr	x1, [x0, #264]
 (declare-const x1_19 (_ BitVec 64))
 (assert (= x1_19 (select mem_9 (bvadd x0_0 #x0000000000000108))))
-; [entry 0x0314] d51c4001   msr	spsr_el2, x1
+; [entry 0x0490] d51c4001   msr	spsr_el2, x1
 (declare-const sys_spsr_el2_20 (_ BitVec 64))
 (assert (= sys_spsr_el2_20 x1_19))
-; [entry 0x0318] f9408801   ldr	x1, [x0, #272]
+; [entry 0x0494] f9408801   ldr	x1, [x0, #272]
 (declare-const x1_21 (_ BitVec 64))
 (assert (= x1_21 (select mem_9 (bvadd x0_0 #x0000000000000110))))
-; [entry 0x031c] d51c2101   msr	vttbr_el2, x1
+; [entry 0x0498] d51c2101   msr	vttbr_el2, x1
 (declare-const sys_vttbr_el2_22 (_ BitVec 64))
 (assert (= sys_vttbr_el2_22 x1_21))
-; [entry 0x0320] 58006fc1   ldr	x1, 1118 <vector_table_el2+0x918>
+; [entry 0x049c] 58006461   ldr	x1, 1128 <vector_table_el2+0x928>
 (declare-const x1_23 (_ BitVec 64))
 (assert (= x1_23 #x0000000080023559))
-; [entry 0x0324] d51c2141   msr	vtcr_el2, x1
+; [entry 0x04a0] d51c2141   msr	vtcr_el2, x1
 (declare-const sys_vtcr_el2_24 (_ BitVec 64))
 (assert (= sys_vtcr_el2_24 x1_23))
-; [entry 0x0328] 58006fc1   ldr	x1, 1120 <vector_table_el2+0x920>
+; [entry 0x04a4] 58006461   ldr	x1, 1130 <vector_table_el2+0x930>
 (declare-const x1_25 (_ BitVec 64))
-(assert (= x1_25 #x0000000080080001))
-; [entry 0x032c] d51c1101   msr	hcr_el2, x1
+(assert (= x1_25 #x0000000080080011))
+; [entry 0x04a8] d51c1101   msr	hcr_el2, x1
 (declare-const sys_hcr_el2_26 (_ BitVec 64))
 (assert (= sys_hcr_el2_26 x1_25))
-; [entry 0x0330] d5033b9f   dsb	ish
-; [entry 0x0334] d50c87df   tlbi	vmalls12e1
-; [entry 0x0338] d5033b9f   dsb	ish
-; [entry 0x033c] d5033fdf   isb
-; [entry 0x0340] a9410c02   ldp	x2, x3, [x0, #16]
+; [entry 0x04ac] d5033b9f   dsb	ish
+; [entry 0x04b0] d50c87df   tlbi	vmalls12e1
+; [entry 0x04b4] d5033b9f   dsb	ish
+; [entry 0x04b8] d5033fdf   isb
+; [entry 0x04bc] a9410c02   ldp	x2, x3, [x0, #16]
 (declare-const x2_31 (_ BitVec 64))
 (assert (= x2_31 (select mem_9 (bvadd x0_0 #x0000000000000010))))
 (declare-const x3_31 (_ BitVec 64))
 (assert (= x3_31 (select mem_9 (bvadd x0_0 #x0000000000000018))))
-; [entry 0x0344] a9421404   ldp	x4, x5, [x0, #32]
+; [entry 0x04c0] a9421404   ldp	x4, x5, [x0, #32]
 (declare-const x4_32 (_ BitVec 64))
 (assert (= x4_32 (select mem_9 (bvadd x0_0 #x0000000000000020))))
 (declare-const x5_32 (_ BitVec 64))
 (assert (= x5_32 (select mem_9 (bvadd x0_0 #x0000000000000028))))
-; [entry 0x0348] a9431c06   ldp	x6, x7, [x0, #48]
+; [entry 0x04c4] a9431c06   ldp	x6, x7, [x0, #48]
 (declare-const x6_33 (_ BitVec 64))
 (assert (= x6_33 (select mem_9 (bvadd x0_0 #x0000000000000030))))
 (declare-const x7_33 (_ BitVec 64))
 (assert (= x7_33 (select mem_9 (bvadd x0_0 #x0000000000000038))))
-; [entry 0x034c] a9442408   ldp	x8, x9, [x0, #64]
+; [entry 0x04c8] a9442408   ldp	x8, x9, [x0, #64]
 (declare-const x8_34 (_ BitVec 64))
 (assert (= x8_34 (select mem_9 (bvadd x0_0 #x0000000000000040))))
 (declare-const x9_34 (_ BitVec 64))
 (assert (= x9_34 (select mem_9 (bvadd x0_0 #x0000000000000048))))
-; [entry 0x0350] a9452c0a   ldp	x10, x11, [x0, #80]
+; [entry 0x04cc] a9452c0a   ldp	x10, x11, [x0, #80]
 (declare-const x10_35 (_ BitVec 64))
 (assert (= x10_35 (select mem_9 (bvadd x0_0 #x0000000000000050))))
 (declare-const x11_35 (_ BitVec 64))
 (assert (= x11_35 (select mem_9 (bvadd x0_0 #x0000000000000058))))
-; [entry 0x0354] a946340c   ldp	x12, x13, [x0, #96]
+; [entry 0x04d0] a946340c   ldp	x12, x13, [x0, #96]
 (declare-const x12_36 (_ BitVec 64))
 (assert (= x12_36 (select mem_9 (bvadd x0_0 #x0000000000000060))))
 (declare-const x13_36 (_ BitVec 64))
 (assert (= x13_36 (select mem_9 (bvadd x0_0 #x0000000000000068))))
-; [entry 0x0358] a9473c0e   ldp	x14, x15, [x0, #112]
+; [entry 0x04d4] a9473c0e   ldp	x14, x15, [x0, #112]
 (declare-const x14_37 (_ BitVec 64))
 (assert (= x14_37 (select mem_9 (bvadd x0_0 #x0000000000000070))))
 (declare-const x15_37 (_ BitVec 64))
 (assert (= x15_37 (select mem_9 (bvadd x0_0 #x0000000000000078))))
-; [entry 0x035c] a9484410   ldp	x16, x17, [x0, #128]
+; [entry 0x04d8] a9484410   ldp	x16, x17, [x0, #128]
 (declare-const x16_38 (_ BitVec 64))
 (assert (= x16_38 (select mem_9 (bvadd x0_0 #x0000000000000080))))
 (declare-const x17_38 (_ BitVec 64))
 (assert (= x17_38 (select mem_9 (bvadd x0_0 #x0000000000000088))))
-; [entry 0x0360] a9494c12   ldp	x18, x19, [x0, #144]
+; [entry 0x04dc] a9494c12   ldp	x18, x19, [x0, #144]
 (declare-const x18_39 (_ BitVec 64))
 (assert (= x18_39 (select mem_9 (bvadd x0_0 #x0000000000000090))))
 (declare-const x19_39 (_ BitVec 64))
 (assert (= x19_39 (select mem_9 (bvadd x0_0 #x0000000000000098))))
-; [entry 0x0364] a94a5414   ldp	x20, x21, [x0, #160]
+; [entry 0x04e0] a94a5414   ldp	x20, x21, [x0, #160]
 (declare-const x20_40 (_ BitVec 64))
 (assert (= x20_40 (select mem_9 (bvadd x0_0 #x00000000000000a0))))
 (declare-const x21_40 (_ BitVec 64))
 (assert (= x21_40 (select mem_9 (bvadd x0_0 #x00000000000000a8))))
-; [entry 0x0368] a94b5c16   ldp	x22, x23, [x0, #176]
+; [entry 0x04e4] a94b5c16   ldp	x22, x23, [x0, #176]
 (declare-const x22_41 (_ BitVec 64))
 (assert (= x22_41 (select mem_9 (bvadd x0_0 #x00000000000000b0))))
 (declare-const x23_41 (_ BitVec 64))
 (assert (= x23_41 (select mem_9 (bvadd x0_0 #x00000000000000b8))))
-; [entry 0x036c] a94c6418   ldp	x24, x25, [x0, #192]
+; [entry 0x04e8] a94c6418   ldp	x24, x25, [x0, #192]
 (declare-const x24_42 (_ BitVec 64))
 (assert (= x24_42 (select mem_9 (bvadd x0_0 #x00000000000000c0))))
 (declare-const x25_42 (_ BitVec 64))
 (assert (= x25_42 (select mem_9 (bvadd x0_0 #x00000000000000c8))))
-; [entry 0x0370] a94d6c1a   ldp	x26, x27, [x0, #208]
+; [entry 0x04ec] a94d6c1a   ldp	x26, x27, [x0, #208]
 (declare-const x26_43 (_ BitVec 64))
 (assert (= x26_43 (select mem_9 (bvadd x0_0 #x00000000000000d0))))
 (declare-const x27_43 (_ BitVec 64))
 (assert (= x27_43 (select mem_9 (bvadd x0_0 #x00000000000000d8))))
-; [entry 0x0374] a94e741c   ldp	x28, x29, [x0, #224]
+; [entry 0x04f0] a94e741c   ldp	x28, x29, [x0, #224]
 (declare-const x28_44 (_ BitVec 64))
 (assert (= x28_44 (select mem_9 (bvadd x0_0 #x00000000000000e0))))
 (declare-const x29_44 (_ BitVec 64))
 (assert (= x29_44 (select mem_9 (bvadd x0_0 #x00000000000000e8))))
-; [entry 0x0378] f940781e   ldr	x30, [x0, #240]
+; [entry 0x04f4] f940781e   ldr	x30, [x0, #240]
 (declare-const x30_45 (_ BitVec 64))
 (assert (= x30_45 (select mem_9 (bvadd x0_0 #x00000000000000f0))))
-; [entry 0x037c] a9400400   ldp	x0, x1, [x0]
+; [entry 0x04f8] a9400400   ldp	x0, x1, [x0]
 (declare-const x0_46 (_ BitVec 64))
 (assert (= x0_46 (select mem_9 (bvadd x0_0 #x0000000000000000))))
 (declare-const x1_46 (_ BitVec 64))
 (assert (= x1_46 (select mem_9 (bvadd x0_0 #x0000000000000008))))
-; [entry 0x0380] d69f03e0   eret
+; [entry 0x04fc] d69f03e0   eret
 (declare-const probe_addr (_ BitVec 64))
 (push 1)
 (assert (not (and
-  (= sys_hcr_el2_26 #x0000000080080001)
+  (= sys_hcr_el2_26 #x0000000080080011)
+  (= ((_ extract 4 4) sys_hcr_el2_26) #b1)
+  (= sys_cpacr_el1_12 #x0000000000300000)
   (= sys_vtcr_el2_24 #x0000000080023559)
   (= sys_sctlr_el1_14 #x0000000030d00800)
   (= ((_ extract 0 0) sys_sctlr_el1_14) #b0)

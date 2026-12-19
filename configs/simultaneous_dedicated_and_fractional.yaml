@@ -1,0 +1,23 @@
+# Simultaneous Dedicated + Fractional Execution Modes Across Physical Cores
+cores:
+  - physical_core: 1
+    scheduling:
+      mode: dedicated
+      period_us: 1000
+      cells:
+        - name: NakedRealtimeDedicated
+          cpu: 1.00
+      hypervisor_reserve: 0.00
+  - physical_core: 2
+    scheduling:
+      mode: fractional
+      period_us: 1000
+      work_conserving: false
+      cells:
+        - name: NakedKV
+          cpu: 0.50
+        - name: NakedDNS
+          cpu: 0.10
+        - name: NakedWeb
+          cpu: 0.20
+      hypervisor_reserve: 0.05

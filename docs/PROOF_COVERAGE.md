@@ -124,3 +124,24 @@ See [ASSEMBLY_VERIFICATION_REPORT.md](ASSEMBLY_VERIFICATION_REPORT.md): 6 theore
   - production fail-closed suite;
   - 25-cycle concurrent restart stress with replay and rollback attempts each cycle, while Cell 2 runs and receives IPC;
   - diagnostic Stage-2/NPT fault containment, anti-replay (including nonce burn on rejected commands), anti-rollback, unknown-hash and invalid entry-PA rejection.
+
+---
+
+## Fractional CPU Extension Update (2026-12-19)
+
+| Profile | Units | VCs | Flow | Provers | Justified | Unproved | `pragma Assume` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| production | 16 | 1,834 | 535 (29%) | 1,299 (71%) | 0 | 0 | 0 |
+| diagnostic | 16 | 1,834 | 535 (29%) | 1,299 (71%) | 0 | 0 | 0 |
+
+New verified units:
+- `nakedhyper_sched` — bounded deterministic per-core scheduler, centi-CPU fixed-point arithmetic, integer tick accounting, admission control, strict & optional work-conserving dispatch, inductive prefix sums, and ghost theorems (budget conservation, strict-mode isolation, mutual exclusion, bounded period overrun, bounded dispatch window).
+- `nakedhyper_hw_policy` — pure integer hardware-policy unit extracted from `SPARK_Mode Off` bodies (elapsed/Hz clamping, ARM64 `CNTHP_TVAL_EL2` quantum calculation, GICv2 SGI/IAR policy, x86 LAPIC count/Hz derivation).
+
+Extended specification mutation suite (`verification/spark/test_proof_mutations.py`): **10/10** unmutated controls proved cleanly; **12/12** mutants caught (`M1`–`M10` in full run + `M11`–`M12` targeted after aligning `M11`'s regex with the exact `VMCB_Read_U32` postcondition check):
+- `M9_SCHED_OVERCOMMIT_ADMISSION`: caught by range check on `S.Allocated_Share + Share`.
+- `M10_STRICT_MODE_SLACK_THEFT`: caught by `Dispatch_Next_Cell` postcondition.
+- `M11_X86_PREEMPT_INTR_OMITTED`: caught by `Build_X86_Initial_VMCB` `VMCB_Off_Intercept_Misc1` postcondition.
+- `M12_DEDICATED_FRACTIONAL_CORE_MIX`: caught by `Assign_Fractional_Core` postcondition.
+
+Extended TLA+ model checking (TLC, 5 specs): `SpatialIsolation`, `CellLifecycleAndRestart`, `NakedBusIPC`, `MultiCoreRestartAndExecution`, and `TemporalPartitioningAndPreemption` — **2,560,503** states generated (**226,118** distinct), **0** violations.

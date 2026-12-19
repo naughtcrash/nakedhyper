@@ -127,13 +127,14 @@ package body NakedHyper_Control is
       end if;
    end Execute_Signed_Control_Frame;
 
-   procedure Authorize_Signed_Control_Frame
+   procedure Authorize_Signed_Control_Frame_Ex
      (H                  : in out Hypervisor_State;
       Signed_Frame       : Byte_Array;
       Allow_Fault_Inject : Boolean;
       Outcome            : out Control_Outcome_Kind;
       Target_Cell_Out    : out Cell_ID;
       Reload_Req_Out     : out Verified_Reload_Request;
+      Sched_Req_Out      : out Verified_Sched_Request;
       Status             : out Status_Code)
    is
       Payload     : Byte_Array (1 .. Max_Ctrl_Payload_Len);
@@ -148,6 +149,7 @@ package body NakedHyper_Control is
                           Entry_PA        => 0,
                           Expected_SHA256 => (others => 0),
                           Verified_Seq    => 0);
+      Sched_Req_Out   := (others => <>);
 
       Verify_Signed_Control_Command
         (Provider_PK  => H.Provider_PK,
@@ -285,9 +287,108 @@ package body NakedHyper_Control is
          Outcome := Outcome_Authorized_Poweroff;
          Status  := Status_OK;
 
+      elsif Payload (1) = Op_Reset_Topology and then Payload_Len = 1 then
+         Outcome := Outcome_Authorized_Reset_Topology;
+         Status  := Status_OK;
+
+      elsif Payload (1) = Op_Config_Core and then Payload_Len = 13 then
+         declare
+            Raw_Core : constant Byte        := Payload (2);
+            Raw_Mode : constant Byte        := Payload (3);
+            Raw_Res  : constant Byte        := Payload (4);
+            Raw_WC   : constant Byte        := Payload (5);
+            Raw_Per  : constant Unsigned_64 := Decode_U64_BE (Payload, 6);
+         begin
+            if Raw_Core in 1 .. Byte (Max_Guest_Cores)
+              and then Raw_Mode in 1 .. 2
+              and then Natural (Raw_Res) < Max_CPU_Share_Units
+              and then Raw_WC <= 1
+              and then Raw_Per >= Unsigned_64 (Min_Sched_Period_Us)
+              and then Raw_Per <= Unsigned_64 (Max_Sched_Period_Us)
+            then
+               Sched_Req_Out :=
+                 (Target_Core     => Guest_Core_ID (Raw_Core),
+                  Mode            => (if Raw_Mode = 1 then Core_Dedicated else Core_Fractional),
+                  Period_Us       => Sched_Period_Us (Raw_Per),
+                  Reserve_Share   => Reserve_CPU_Share (Raw_Res),
+                  Work_Conserving => (Raw_WC = 1),
+                  Target_Cell     => 1,
+                  Share           => 100,
+                  Use_V2          => False,
+                  NonCoop         => False);
+               Outcome := Outcome_Authorized_Config_Core;
+               Status  := Status_OK;
+            else
+               Status := Status_Permission_Denied;
+            end if;
+         end;
+
+      elsif Payload (1) = Op_Admit_Cell and then Payload_Len = 5 then
+         declare
+            Raw_Cell  : constant Byte := Payload (2);
+            Raw_Core  : constant Byte := Payload (3);
+            Raw_Share : constant Byte := Payload (4);
+            Raw_Flags : constant Byte := Payload (5);
+         begin
+            if Raw_Cell in 1 .. Byte (Max_Cells)
+              and then Raw_Core in 1 .. Byte (Max_Guest_Cores)
+              and then Natural (Raw_Share) in 1 .. Max_CPU_Share_Units
+              and then Raw_Flags <= 3
+            then
+               Target_Cell_Out := Cell_ID (Raw_Cell);
+               Sched_Req_Out :=
+                 (Target_Core     => Guest_Core_ID (Raw_Core),
+                  Mode            => Core_Fractional,
+                  Period_Us       => 1_000,
+                  Reserve_Share   => 0,
+                  Work_Conserving => False,
+                  Target_Cell     => Cell_ID (Raw_Cell),
+                  Share           => Valid_Cell_CPU_Share (Raw_Share),
+                  Use_V2          => ((Raw_Flags and 1) /= 0),
+                  NonCoop         => ((Raw_Flags and 2) /= 0));
+               Outcome := Outcome_Authorized_Admit_Cell;
+               Status  := Status_OK;
+            else
+               Status := Status_Permission_Denied;
+            end if;
+         end;
+
+      elsif Payload (1) = Op_Set_NonCoop and then Payload_Len = 3 then
+         if Payload (2) in 1 .. Byte (Max_Cells) and then Payload (3) <= 1 then
+            Target_Cell_Out := Cell_ID (Payload (2));
+            Sched_Req_Out.Target_Cell := Cell_ID (Payload (2));
+            Sched_Req_Out.NonCoop     := (Payload (3) = 1);
+            Outcome := Outcome_Authorized_Set_NonCoop;
+            Status  := Status_OK;
+         else
+            Status := Status_Permission_Denied;
+         end if;
+
       else
          Status := Status_Invalid_State;
       end if;
+   end Authorize_Signed_Control_Frame_Ex;
+
+   procedure Authorize_Signed_Control_Frame
+     (H                  : in out Hypervisor_State;
+      Signed_Frame       : Byte_Array;
+      Allow_Fault_Inject : Boolean;
+      Outcome            : out Control_Outcome_Kind;
+      Target_Cell_Out    : out Cell_ID;
+      Reload_Req_Out     : out Verified_Reload_Request;
+      Status             : out Status_Code)
+   is
+      Sched_Unused : Verified_Sched_Request;
+   begin
+      Authorize_Signed_Control_Frame_Ex
+        (H                  => H,
+         Signed_Frame       => Signed_Frame,
+         Allow_Fault_Inject => Allow_Fault_Inject,
+         Outcome            => Outcome,
+         Target_Cell_Out    => Target_Cell_Out,
+         Reload_Req_Out     => Reload_Req_Out,
+         Sched_Req_Out      => Sched_Unused,
+         Status             => Status);
    end Authorize_Signed_Control_Frame;
 
    procedure Commit_Verified_Cell_Reload

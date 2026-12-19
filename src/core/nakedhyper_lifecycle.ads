@@ -9,14 +9,15 @@ with NakedHyper_Bus;        use NakedHyper_Bus;
 package NakedHyper_Lifecycle is
 
    type Cell_Record is record
-      State          : Cell_State  := Cell_Unconfigured;
-      Epoch          : Unsigned_64 := 0;
-      Installed_Seq  : Unsigned_64 := 0;
-      Entry_PA       : Unsigned_64 := 0;
-      Fault_Count    : Unsigned_64 := 0;
-      Last_Fault_Syn : Unsigned_64 := 0;
-      Code_Scrubbed  : Boolean     := False;
-      Arena_Valid    : Boolean     := False;
+      State          : Cell_State           := Cell_Unconfigured;
+      CPU_Share      : Valid_Cell_CPU_Share := Max_CPU_Share_Units;
+      Epoch          : Unsigned_64          := 0;
+      Installed_Seq  : Unsigned_64          := 0;
+      Entry_PA       : Unsigned_64          := 0;
+      Fault_Count    : Unsigned_64          := 0;
+      Last_Fault_Syn : Unsigned_64          := 0;
+      Code_Scrubbed  : Boolean              := False;
+      Arena_Valid    : Boolean              := False;
    end record;
 
    type Cell_Table is array (Cell_ID) of Cell_Record;
@@ -25,7 +26,7 @@ package NakedHyper_Lifecycle is
       Partitions  : Partition_Table;
       IOMMU       : IOMMU_Table;
       Bus         : Bus_Table;
-      Cells       : Cell_Table  := (others => (others => <>));
+      Cells       : Cell_Table;
       Provider_PK : Bytes_32    := (others => 0);
       Last_Nonce  : Unsigned_64 := 0;
    end record;
@@ -75,6 +76,9 @@ package NakedHyper_Lifecycle is
                and then H.Provider_PK = Provider_PK
                and then H.Last_Nonce = 0
                and then (for all Core in Core_ID => H.Partitions.Core_Owners (Core) = No_Cell)
+               and then (for all Core in Core_ID =>
+                            H.Partitions.Core_Modes (Core) = Core_Unassigned)
+               and then (for all C in Cell_ID => H.Partitions.Cell_Cores (C) = No_Core)
                and then (for all F in Allocatable_Frame_Index =>
                            H.Partitions.Frames (F).Kind = Frame_Free)
                and then (for all Dev in Device_ID => not H.IOMMU.Devices (Dev).Assigned)
@@ -108,6 +112,8 @@ package NakedHyper_Lifecycle is
                             and then H.Cells (Cell).Installed_Seq = H'Old.Cells (Cell).Installed_Seq
                             and then H.Cells (Cell).Code_Scrubbed
                             and then Cell_Owns_Core (H.Partitions, Cell, Core)
+                            and then H.Partitions.Core_Modes (Core) = Core_Dedicated
+                            and then H.Partitions.Cell_Cores (Cell) = Core
                             and then Cell_Owns_Frame (H.Partitions, Cell, Code_Frame)
                             and then P_Frame_Is_RX_Code (H.Partitions, Code_Frame)
                             and then Cell_Owns_Frame (H.Partitions, Cell, Data_Frame)
@@ -115,11 +121,66 @@ package NakedHyper_Lifecycle is
                             and then (for all K in Core_ID =>
                                         (if K /= Core then
                                             H.Partitions.Core_Owners (K) =
-                                              H'Old.Partitions.Core_Owners (K)))
+                                              H'Old.Partitions.Core_Owners (K)
+                                            and then H.Partitions.Core_Modes (K) =
+                                                       H'Old.Partitions.Core_Modes (K)))
+                            and then (for all Other in Cell_ID =>
+                                        (if Other /= Cell then
+                                            H.Partitions.Cell_Cores (Other) =
+                                              H'Old.Partitions.Cell_Cores (Other)))
                             and then (for all F in Frame_Index =>
                                         (if F /= Code_Frame and then F /= Data_Frame then
                                             H.Partitions.Frames (F) =
-                                              H'Old.Partitions.Frames (F))));
+                                              H'Old.Partitions.Frames (F)))
+                        else
+                            H = H'Old);
+
+   procedure Configure_Fractional_Cell
+     (H          : in out Hypervisor_State;
+      Cell       : Cell_ID;
+      Core       : Guest_Core_ID;
+      CPU_Share  : Valid_Cell_CPU_Share;
+      Code_Frame : Allocatable_Frame_Index;
+      Data_Frame : Allocatable_Frame_Index;
+      Entry_PA   : Unsigned_64;
+      Status     : out Status_Code)
+   with
+     Global => null,
+     Pre    => Hypervisor_Well_Formed (H) and then Code_Frame /= Data_Frame,
+     Post   => Hypervisor_Well_Formed (H)
+               and then H.Provider_PK = H'Old.Provider_PK
+               and then H.Last_Nonce = H'Old.Last_Nonce
+               and then H.IOMMU = H'Old.IOMMU
+               and then H.Bus = H'Old.Bus
+               and then (for all Other in Cell_ID =>
+                           (if Other /= Cell then H.Cells (Other) = H'Old.Cells (Other)))
+               and then (if Status = Status_OK then
+                            H.Cells (Cell).State = Cell_Stopped
+                            and then H.Cells (Cell).CPU_Share = CPU_Share
+                            and then H.Cells (Cell).Epoch = H'Old.Cells (Cell).Epoch
+                            and then H.Cells (Cell).Installed_Seq = H'Old.Cells (Cell).Installed_Seq
+                            and then H.Cells (Cell).Code_Scrubbed
+                            and then Cell_Shares_Core_Fractionally (H.Partitions, Cell, Core)
+                            and then Cell_Authorized_On_Core (H.Partitions, Cell, Core)
+                            and then H.Partitions.Core_Owners = H'Old.Partitions.Core_Owners
+                            and then (for all K in Core_ID =>
+                                        (if K /= Core then
+                                            H.Partitions.Core_Modes (K) =
+                                              H'Old.Partitions.Core_Modes (K)))
+                            and then Cell_Owns_Frame (H.Partitions, Cell, Code_Frame)
+                            and then P_Frame_Is_RX_Code (H.Partitions, Code_Frame)
+                            and then Cell_Owns_Frame (H.Partitions, Cell, Data_Frame)
+                            and then P_Frame_Is_RW_Arena (H.Partitions, Data_Frame)
+                            and then (for all Other in Cell_ID =>
+                                        (if Other /= Cell then
+                                            H.Partitions.Cell_Cores (Other) =
+                                              H'Old.Partitions.Cell_Cores (Other)))
+                            and then (for all F in Frame_Index =>
+                                        (if F /= Code_Frame and then F /= Data_Frame then
+                                            H.Partitions.Frames (F) =
+                                              H'Old.Partitions.Frames (F)))
+                         else
+                            H = H'Old);
 
    procedure Boot_Configured_Cell
      (H         : in out Hypervisor_State;

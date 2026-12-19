@@ -1,0 +1,10 @@
+{
+  "utc": "2026-12-19T10:25:37.288144Z",
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "qemu_aarch64": "QEMU emulator version 11.1.4",
+  "qemu_x86_64": "QEMU emulator version 11.1.4",
+  "git_rev": "82212cbec451f9cfc0785bc3e1a336559fb096ba",
+  "git_dirty": true
+}

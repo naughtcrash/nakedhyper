@@ -120,3 +120,40 @@ nh_x86_svm_vmrun:
     popq    %rbx
     popq    %rbp
     ret
+
+/* Extended Segment/Syscall State (VMSAVE/VMLOAD), x87/SIMD State (FXSAVE64/FXRSTOR64)
+ * and Controlled GIF=1->0 Pending Interrupt Drain after #VMEXIT:
+ */
+.global nh_x86_svm_vmsave
+nh_x86_svm_vmsave:
+    movq    %rdi, %rax
+    vmsave
+    ret
+
+.global nh_x86_svm_vmload
+nh_x86_svm_vmload:
+    movq    %rdi, %rax
+    vmload
+    ret
+
+.global nh_x86_fxsave64
+nh_x86_fxsave64:
+    fxsave64 (%rdi)
+    ret
+
+.global nh_x86_fxrstor64
+nh_x86_fxrstor64:
+    fxrstor64 (%rdi)
+    ret
+
+.global nh_x86_svm_clgi
+nh_x86_svm_clgi:
+    clgi
+    ret
+
+.global nh_x86_svm_drain_intr
+nh_x86_svm_drain_intr:
+    stgi
+    nop
+    clgi
+    ret

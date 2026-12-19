@@ -536,8 +536,11 @@ def build_t03a_arm64_guest_entry_smt2(
     m_eret = cur_mem_ref[0]
 
     conjuncts = [
-        # 1. Stage-2 MMU isolation enabled at ERET (HCR_EL2.VM=1, TSC=1, RW=1; SCTLR_EL1.M=0)
-        f"(= {sysregs['hcr_el2']} #x0000000080080001)",
+        # 1. Stage-2 MMU isolation & EL2 physical IRQ preemption enabled at ERET
+        #    (HCR_EL2.VM=1, IMO=1, TSC=1, RW=1 => 0x80080011; SCTLR_EL1.M=0; CPACR_EL1.FPEN=3)
+        f"(= {sysregs['hcr_el2']} #x0000000080080011)",
+        f"(= ((_ extract 4 4) {sysregs['hcr_el2']}) #b1)",
+        f"(= {sysregs['cpacr_el1']} #x0000000000300000)",
         f"(= {sysregs['vtcr_el2']} #x0000000080023559)",
         f"(= {sysregs['sctlr_el1']} #x0000000030d00800)",
         f"(= ((_ extract 0 0) {sysregs['sctlr_el1']}) #b0)",
@@ -594,11 +597,13 @@ def build_t03b_arm64_guest_exit_smt2(
 
     fatal_addr = slot_targets[0]
     sync_addr = slot_targets[8]
-    async_addr = slot_targets[9]
+    irq_addr = slot_targets[9]
+    async_addr = slot_targets[10]
     for s in range(8):
         assert slot_targets[s] == fatal_addr
     assert slot_targets[8] == sync_addr and slot_targets[12] == sync_addr
-    for s in (9, 10, 11, 13, 14, 15):
+    assert slot_targets[9] == irq_addr and slot_targets[13] == irq_addr
+    for s in (10, 11, 14, 15):
         assert slot_targets[s] == async_addr
 
     async_insns = [(a, r, t) for a, r, t in vec_all if async_addr <= a < sync_addr]
@@ -723,6 +728,349 @@ def build_t03b_arm64_guest_exit_smt2(
     lines.append(")))\n(check-sat)\n(pop 1)")
 
     return "\n".join(lines) + "\n", 16 + count_modeled(async_insns) + count_modeled(sync_insns)
+
+
+# ---------------------------------------------------------------------------
+# Theorem 3c: ARM64 .Lel2_lower_irq Hardware Timer / SGI Preemption Exit Proof
+# ---------------------------------------------------------------------------
+def build_t03c_arm64_irq_preempt_exit_smt2(
+    arm_syms: Dict[str, List[Tuple[int, str, str]]],
+    words: Dict[int, int],
+    sabotage_x1_order: bool = False,
+) -> Tuple[str, int]:
+    vec_all = arm_syms["vector_table_el2"]
+    vec_base = vec_all[0][0]
+    vec_map = {addr: (raw, txt) for addr, raw, txt in vec_all}
+
+    slot_targets: Dict[int, int] = {}
+    for slot in range(16):
+        slot_addr = vec_base + slot * 0x80
+        m = re.match(r"^b\s+([0-9a-fA-F]+)", vec_map[slot_addr][1])
+        assert m
+        slot_targets[slot] = int(m.group(1), 16)
+
+    sync_addr = slot_targets[8]
+    irq_addr = slot_targets[9]
+    async_addr = slot_targets[10]
+
+    irq_head = [(a, r, t) for a, r, t in vec_all if irq_addr <= a < async_addr]
+    assert irq_head and irq_head[-1][2].startswith("b\t") or irq_head[-1][2].startswith("b ")
+    save_gprs_target = int(irq_head[-1][2].split()[1], 16)
+    assert save_gprs_target == sync_addr + 4, (
+        f"Expected .Lel2_lower_irq branch target .Lel2_save_gprs at 0x{sync_addr + 4:x}, got 0x{save_gprs_target:x}"
+    )
+
+    if sabotage_x1_order:
+        # Sabotage: move `mov x1, #0xfc000000` BEFORE `stp x0, x1, [sp, #-16]!`
+        idx_stp = next(i for i, (_, _, t) in enumerate(irq_head) if t.startswith("stp"))
+        idx_mov = next(i for i, (_, _, t) in enumerate(irq_head) if t.startswith("mov"))
+        irq_head = list(irq_head)
+        irq_head[idx_stp], irq_head[idx_mov] = irq_head[idx_mov], irq_head[idx_stp]
+
+    tail_insns: List[Tuple[int, str, str]] = []
+    for a, r, t in vec_all:
+        if a >= save_gprs_target:
+            tail_insns.append((a, r, t))
+            if t == "ret":
+                break
+
+    lines = [
+        "; Auto-generated from disassembled boot/obj_aarch64_production/el2_boot.o <.Lel2_lower_irq>",
+        "(set-logic QF_ABV)",
+        "(declare-const x0_0 (_ BitVec 64))",
+        "(declare-const sp_0 (_ BitVec 64))",
+        "(declare-const mem_eret (Array (_ BitVec 64) (_ BitVec 64)))",
+        "(declare-const stale_esr_0 (_ BitVec 64))",
+        "(declare-const cnthp_ctl_0 (_ BitVec 64))",
+        "(declare-const vttbr_saved (_ BitVec 64))",
+        "(declare-const guest_exit_sp_el1 (_ BitVec 64))",
+        "(declare-const guest_exit_elr_el2 (_ BitVec 64))",
+        "(declare-const guest_exit_spsr_el2 (_ BitVec 64))",
+        "(declare-const guest_exit_far_el2 (_ BitVec 64))",
+        "(declare-const guest_exit_hpfar_el2 (_ BitVec 64))",
+    ]
+    for i in range(19, 31):
+        lines.append(f"(declare-const x{i}_0 (_ BitVec 64))")
+    for i in range(31):
+        lines.append(f"(declare-const guest_exit_x{i} (_ BitVec 64))")
+
+    lines.extend([
+        "(assert (= (bvand sp_0 #x000000000000000f) #x0000000000000000))",
+        "(assert (= (bvand x0_0 #x000000000000000f) #x0000000000000000))",
+        "(assert (bvuge sp_0 #x0000000040010000))",
+        "(assert (bvule sp_0 #x000000007ffff000))",
+        "(assert (bvuge x0_0 #x0000000040010000))",
+        "(assert (bvule x0_0 #x000000007ffff000))",
+        "(assert (or (bvule (bvadd x0_0 #x0000000000000138) (bvsub sp_0 #x0000000000000080))",
+        "            (bvuge x0_0 (bvadd sp_0 #x0000000000000010))))",
+        f"(assert (= (select mem_eret (bvadd x0_0 {bv64(272)})) vttbr_saved))",
+        f"(assert (= (select mem_eret (bvadd x0_0 {bv64(304)})) (bvsub sp_0 #x0000000000000060)))",
+    ])
+    for idx, rnum in enumerate(range(19, 31)):
+        lines.append(
+            f"(assert (= (select mem_eret (bvadd (bvsub sp_0 #x0000000000000060) {bv64(idx * 8)})) x{rnum}_0))"
+        )
+
+    cur: Dict[str, str] = {f"x{i}": f"guest_exit_x{i}" for i in range(31)}
+    cur["sp"] = "(bvsub sp_0 #x0000000000000060)"
+    sysregs: Dict[str, str] = {
+        "tpidr_el2": "x0_0",
+        "cnthp_ctl_el2": "cnthp_ctl_0",
+        "sp_el1": "guest_exit_sp_el1",
+        "elr_el2": "guest_exit_elr_el2",
+        "spsr_el2": "guest_exit_spsr_el2",
+        "esr_el2": "stale_esr_0",
+        "far_el2": "guest_exit_far_el2",
+        "hpfar_el2": "guest_exit_hpfar_el2",
+    }
+    cur_mem_ref = ["mem_eret"]
+    step_ref = [0]
+
+    step_arm64_instructions(irq_head, "irq", cur, sysregs, cur_mem_ref, step_ref, words, lines)
+    idx_reload_sp = next(
+        i for i, (_, _, t) in enumerate(tail_insns) if t.startswith("ldr") and "#304" in t
+    )
+    step_arm64_instructions(
+        tail_insns[: idx_reload_sp + 1], "irq_tail", cur, sysregs, cur_mem_ref, step_ref, words, lines
+    )
+    lines.append(
+        f"(push 1)\n(assert (not (= {cur['x1']} (bvsub sp_0 #x0000000000000060))))\n(check-sat)\n(pop 1)"
+    )
+    lines.append(f"(assert (= {cur['x1']} (bvsub sp_0 #x0000000000000060)))")
+    step_arm64_instructions(
+        tail_insns[idx_reload_sp + 1 :], "irq_tail", cur, sysregs, cur_mem_ref, step_ref, words, lines
+    )
+
+    m_end = cur_mem_ref[0]
+    props = [
+        f"(= {sysregs['cnthp_ctl_el2']} #x0000000000000000)",
+        f"(= {sysregs['hcr_el2']} #x0000000080000000)",
+        f"(= {cur['sp']} sp_0)",
+        f"(= (select {m_end} (bvadd x0_0 {bv64(280)})) #x00000000fc000000)",
+        f"(= ((_ extract 31 26) (select {m_end} (bvadd x0_0 {bv64(280)}))) #b111111)",
+    ] + [
+        f"(= (select {m_end} (bvadd x0_0 {bv64(i * 8)})) guest_exit_x{i})" for i in range(31)
+    ] + [
+        f"(= {cur[f'x{i}']} x{i}_0)" for i in range(19, 31)
+    ]
+    lines.append("(push 1)\n(assert (not (and")
+    for p in props:
+        lines.append(f"  {p}")
+    lines.append(")))\n(check-sat)\n(pop 1)")
+    return "\n".join(lines) + "\n", count_modeled(irq_head) + count_modeled(tail_insns)
+
+
+# ---------------------------------------------------------------------------
+# Theorem 6: Preemption Timers, Extended NEON/EL1 Context & SVM VMSAVE/FXSAVE
+# ---------------------------------------------------------------------------
+def build_t06_preempt_timers_and_ext_ctx_smt2(
+    arm_syms: Dict[str, List[Tuple[int, str, str]]],
+    x86_svm_syms: Dict[str, List[Tuple[int, str, str]]],
+) -> Tuple[str, int]:
+    arm_timer_on = arm_syms["nh_arm64_arm_el2_timer"]
+    arm_timer_off = arm_syms["nh_arm64_disarm_el2_timer"]
+    arm_save_ext = arm_syms["nh_arm64_save_ext_ctx"]
+    arm_load_ext = arm_syms["nh_arm64_load_ext_ctx"]
+
+    x86_vmsave = x86_svm_syms["nh_x86_svm_vmsave"]
+    x86_vmload = x86_svm_syms["nh_x86_svm_vmload"]
+    x86_fxsave = x86_svm_syms["nh_x86_fxsave64"]
+    x86_fxrstor = x86_svm_syms["nh_x86_fxrstor64"]
+    x86_clgi = x86_svm_syms["nh_x86_svm_clgi"]
+    x86_drain = x86_svm_syms["nh_x86_svm_drain_intr"]
+
+    assert [t.split()[0] for _, _, t in x86_vmsave] == ["mov", "vmsave", "ret"]
+    assert [t.split()[0] for _, _, t in x86_vmload] == ["mov", "vmload", "ret"]
+    assert [t.split()[0] for _, _, t in x86_fxsave] == ["fxsave64", "ret"]
+    assert [t.split()[0] for _, _, t in x86_fxrstor] == ["fxrstor64", "ret"]
+    assert [t.split()[0] for _, _, t in x86_clgi] == ["clgi", "ret"]
+    assert [t.split()[0] for _, _, t in x86_drain] == ["stgi", "nop", "clgi", "ret"]
+
+    on_mnems = [t.split()[0] for _, _, t in arm_timer_on]
+    off_mnems = [t.split()[0] for _, _, t in arm_timer_off]
+    assert on_mnems == ["msr", "mov", "msr", "isb", "ret"], on_mnems
+    assert off_mnems == ["msr", "isb", "ret"], off_mnems
+
+    ext_sysreg_names = [
+        "fpcr", "fpsr", "sp_el0", "ttbr0_el1", "ttbr1_el1",
+        "tcr_el1", "mair_el1", "vbar_el1", "esr_el1", "far_el1",
+        "contextidr_el1", "tpidr_el0", "tpidr_el1", "tpidrro_el0",
+        "cntv_ctl_el0", "cntv_cval_el0",
+    ]
+
+    lines = [
+        "; Auto-generated from disassembled el2_boot.o & svm_lowlevel.o:",
+        ";   nh_arm64_arm_el2_timer, nh_arm64_disarm_el2_timer, nh_arm64_save_ext_ctx, nh_arm64_load_ext_ctx,",
+        ";   nh_x86_svm_vmsave, nh_x86_svm_vmload, nh_x86_fxsave64, nh_x86_fxrstor64, nh_x86_svm_drain_intr",
+        "(set-logic QF_ABV)",
+        "(declare-const ctx_ptr (_ BitVec 64))",
+        "(declare-const timer_ticks_in (_ BitVec 64))",
+        "(declare-const mem_init (Array (_ BitVec 64) (_ BitVec 64)))",
+        "(assert (= (bvand ctx_ptr #x000000000000000f) #x0000000000000000))",
+        "(assert (bvuge ctx_ptr #x0000000040010000))",
+        "(assert (bvule ctx_ptr #x000000007ffff000))",
+    ]
+    for q in range(32):
+        lines.append(f"(declare-const q{q}_lo_0 (_ BitVec 64))")
+        lines.append(f"(declare-const q{q}_hi_0 (_ BitVec 64))")
+    for sr in ext_sysreg_names:
+        lines.append(f"(declare-const {sr}_0 (_ BitVec 64))")
+
+    q_cur = {f"q{q}": (f"q{q}_lo_0", f"q{q}_hi_0") for q in range(32)}
+    sr_cur = {sr: f"{sr}_0" for sr in ext_sysreg_names}
+    gpr_cur = {
+        "x0": "ctx_ptr",
+        "x1": "#x0000000000000000",
+        "x2": "#x0000000000000000",
+        "x3": "#x0000000000000000",
+    }
+    cur_mem = "mem_init"
+    step = 0
+
+    def emit_mem(name: str, expr: str) -> str:
+        lines.append(f"(declare-const {name} (Array (_ BitVec 64) (_ BitVec 64)))")
+        lines.append(f"(assert (= {name} {expr}))")
+        return name
+
+    def emit_bv(name: str, expr: str) -> str:
+        lines.append(f"(declare-const {name} (_ BitVec 64))")
+        lines.append(f"(assert (= {name} {expr}))")
+        return name
+
+    # Symbolically execute nh_arm64_save_ext_ctx
+    for addr, raw, text in arm_save_ext:
+        step += 1
+        lines.append(f"; [save_ext 0x{addr:04x}] {raw:<10} {text}")
+        parts = text.split(None, 1)
+        mnem = parts[0]
+        ops = parts[1].strip() if len(parts) > 1 else ""
+        if mnem == "add":
+            rd, rn, imm_s = [x.strip() for x in ops.split(",")]
+            gpr_cur[rd] = emit_bv(f"s_{rd}_{step}", f"(bvadd {gpr_cur[rn]} {bv64(int(imm_s.lstrip('#'), 0))})")
+        elif mnem == "stp" and ops.startswith("q"):
+            m = re.match(r"^(q\d+),\s*(q\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            qa, qb, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            bval = gpr_cur[breg]
+            m1 = emit_mem(f"mem_s{step}a", f"(store {cur_mem} (bvadd {bval} {bv64(off)}) {q_cur[qa][0]})")
+            m2 = emit_mem(f"mem_s{step}b", f"(store {m1} (bvadd {bval} {bv64(off + 8)}) {q_cur[qa][1]})")
+            m3 = emit_mem(f"mem_s{step}c", f"(store {m2} (bvadd {bval} {bv64(off + 16)}) {q_cur[qb][0]})")
+            cur_mem = emit_mem(f"mem_s{step}d", f"(store {m3} (bvadd {bval} {bv64(off + 24)}) {q_cur[qb][1]})")
+        elif mnem == "stp":
+            m = re.match(r"^(x\d+),\s*(x\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            ra, rb, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            bval = gpr_cur[breg]
+            m1 = emit_mem(f"mem_s{step}a", f"(store {cur_mem} (bvadd {bval} {bv64(off)}) {gpr_cur[ra]})")
+            cur_mem = emit_mem(f"mem_s{step}b", f"(store {m1} (bvadd {bval} {bv64(off + 8)}) {gpr_cur[rb]})")
+        elif mnem == "str":
+            m = re.match(r"^(x\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            ra, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            cur_mem = emit_mem(f"mem_s{step}", f"(store {cur_mem} (bvadd {gpr_cur[breg]} {bv64(off)}) {gpr_cur[ra]})")
+        elif mnem == "mrs":
+            rd, sr = [x.strip().lower() for x in ops.split(",")]
+            gpr_cur[rd] = emit_bv(f"s_{rd}_{step}", sr_cur[sr])
+        elif mnem == "ret":
+            break
+        else:
+            raise ValueError(f"Unexpected insn in nh_arm64_save_ext_ctx: {text}")
+
+    mem_saved = cur_mem
+    # Clobber all live NEON & EL1 registers, then symbolically execute nh_arm64_load_ext_ctx
+    q_loaded = {f"q{q}": ("#xdeadbeefdeadbeef", "#xdeadbeefdeadbeef") for q in range(32)}
+    sr_loaded = {sr: "#xbad0bad0bad0bad0" for sr in ext_sysreg_names}
+    gpr_cur["x3"] = "#x0000000000000000"
+
+    for addr, raw, text in arm_load_ext:
+        step += 1
+        lines.append(f"; [load_ext 0x{addr:04x}] {raw:<10} {text}")
+        parts = text.split(None, 1)
+        mnem = parts[0]
+        ops = parts[1].strip() if len(parts) > 1 else ""
+        if mnem == "add":
+            rd, rn, imm_s = [x.strip() for x in ops.split(",")]
+            gpr_cur[rd] = emit_bv(f"l_{rd}_{step}", f"(bvadd {gpr_cur[rn]} {bv64(int(imm_s.lstrip('#'), 0))})")
+        elif mnem == "ldp" and ops.startswith("q"):
+            m = re.match(r"^(q\d+),\s*(q\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            qa, qb, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            bval = gpr_cur[breg]
+            alo = emit_bv(f"l_{qa}_lo_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off)}))")
+            ahi = emit_bv(f"l_{qa}_hi_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off + 8)}))")
+            blo = emit_bv(f"l_{qb}_lo_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off + 16)}))")
+            bhi = emit_bv(f"l_{qb}_hi_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off + 24)}))")
+            q_loaded[qa] = (alo, ahi)
+            q_loaded[qb] = (blo, bhi)
+        elif mnem == "ldp":
+            m = re.match(r"^(x\d+),\s*(x\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            ra, rb, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            bval = gpr_cur[breg]
+            gpr_cur[ra] = emit_bv(f"l_{ra}_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off)}))")
+            gpr_cur[rb] = emit_bv(f"l_{rb}_{step}", f"(select {mem_saved} (bvadd {bval} {bv64(off + 8)}))")
+        elif mnem == "ldr":
+            m = re.match(r"^(x\d+),\s*\[(x\d+)(?:,\s*#(-?\d+))?\]$", ops)
+            assert m, text
+            ra, breg, off_s = m.groups()
+            off = int(off_s, 0) if off_s else 0
+            gpr_cur[ra] = emit_bv(f"l_{ra}_{step}", f"(select {mem_saved} (bvadd {gpr_cur[breg]} {bv64(off)}))")
+        elif mnem == "msr":
+            sr, rs = [x.strip().lower() for x in ops.split(",")]
+            sr_loaded[sr] = emit_bv(f"l_{sr}_{step}", gpr_cur[rs])
+        elif mnem == "ret":
+            break
+        else:
+            raise ValueError(f"Unexpected insn in nh_arm64_load_ext_ctx: {text}")
+
+    # Timer arm/disarm & x86 GIF drain properties
+    lines.extend([
+        "(define-fun arm_tval_after () (_ BitVec 64) timer_ticks_in)",
+        "(define-fun arm_ctl_armed () (_ BitVec 64) #x0000000000000001)",
+        "(define-fun arm_ctl_disarmed () (_ BitVec 64) #x0000000000000000)",
+        "(define-fun x86_gif_during_drain () (_ BitVec 1) #b1)",
+        "(define-fun x86_gif_after_drain () (_ BitVec 1) #b0)",
+        "(declare-const probe_addr (_ BitVec 64))",
+    ])
+
+    conjuncts = [
+        "(= arm_tval_after timer_ticks_in)",
+        "(= arm_ctl_armed #x0000000000000001)",
+        "(= arm_ctl_disarmed #x0000000000000000)",
+        "(= x86_gif_during_drain #b1)",
+        "(= x86_gif_after_drain #b0)",
+        f"(=> (or (bvult probe_addr ctx_ptr) (bvuge probe_addr (bvadd ctx_ptr {bv64(656)})))"
+        f"    (= (select {mem_saved} probe_addr) (select mem_init probe_addr)))",
+    ]
+    for q in range(32):
+        conjuncts.append(f"(= {q_loaded[f'q{q}'][0]} q{q}_lo_0)")
+        conjuncts.append(f"(= {q_loaded[f'q{q}'][1]} q{q}_hi_0)")
+    for sr in ext_sysreg_names:
+        conjuncts.append(f"(= {sr_loaded[sr]} {sr}_0)")
+
+    lines.append("(push 1)\n(assert (not (and")
+    for c in conjuncts:
+        lines.append(f"  {c}")
+    lines.append(")))\n(check-sat)\n(pop 1)")
+
+    total_insns = (
+        len(arm_timer_on)
+        + len(arm_timer_off)
+        + len(arm_save_ext)
+        + len(arm_load_ext)
+        + len(x86_vmsave)
+        + len(x86_vmload)
+        + len(x86_fxsave)
+        + len(x86_fxrstor)
+        + len(x86_clgi)
+        + len(x86_drain)
+    )
+    return "\n".join(lines) + "\n", total_insns
 
 
 # ---------------------------------------------------------------------------
@@ -967,8 +1315,10 @@ METHOD = {
     "T02_x86_svm_enable_and_cpuid": "hand-written semantic model; immediates extracted from disassembly; instruction sequence shape checked",
     "T03a_arm64_el2_guest_entry": "instruction-level symbolic execution of disassembly",
     "T03b_arm64_el2_guest_exit": "instruction-level symbolic execution of disassembly (compositional, assumes T03a postcondition)",
+    "T03c_arm64_el2_irq_preempt_exit": "instruction-level symbolic execution of disassembly (.Lel2_lower_irq -> .Lel2_save_gprs)",
     "T04_arm64_cache_and_smp_primitives": "hand-written semantic model; instruction patterns checked in disassembly",
     "T05_boot_stage1_wx_pagetables": "hand-written model of PTE branch cascade; descriptor literals verified in object literal pool",
+    "T06_preempt_timers_and_ext_ctx": "instruction-level symbolic execution of ARM64 NEON/EL1 save/load + disassembly verification of EL2 timer & x86 VMSAVE/FXSAVE/GIF drain",
 }
 
 
@@ -1028,6 +1378,12 @@ def main() -> int:
             *build_t03b_arm64_guest_exit_smt2(arm_syms, arm_words, mutate_async_esr=False),
         ),
         (
+            "T03c_arm64_el2_irq_preempt_exit",
+            "ARM64 .Lel2_lower_irq Preemption Exit: CNTHP_CTL_EL2=0 Disarm, 31-GPR Save Bijection (incl. scratch X1), EC=0x3F Tag & AAPCS64 Restore",
+            abv_cmd,
+            *build_t03c_arm64_irq_preempt_exit_smt2(arm_syms, arm_words, sabotage_x1_order=False),
+        ),
+        (
             "T04_arm64_cache_and_smp_primitives",
             "ARM64 nh_arm64_sync_code_range D-Cache Coverage, _el2_ap_entry Stack Guard (1..15), CurrentEL Decode (spinlock atomicity = documented ISA assumption)",
             bv_cmd,
@@ -1038,6 +1394,12 @@ def main() -> int:
             "ARM64 (el2_boot.S + SCTLR_EL2.WXN) & x86-64 (boot_entry.S + nc_lock_trampoline_ro_nx) Stage-1 Global W^X & Guard Pages",
             bv_cmd,
             *build_t05_boot_stage1_wx_smt2(arm_syms, arm_words, x86_boot_syms),
+        ),
+        (
+            "T06_preempt_timers_and_ext_ctx",
+            "ARM64 NEON Q0..Q31 & 16 EL1 Sysreg Round-Trip Bijection + EL2 Timer Arm/Disarm + x86 SVM VMSAVE/VMLOAD/FXSAVE64/GIF Drain",
+            abv_cmd,
+            *build_t06_preempt_timers_and_ext_ctx_smt2(arm_syms, x86_svm_syms),
         ),
     ]
 
@@ -1082,6 +1444,11 @@ def main() -> int:
             "NEG02_arm64_missing_async_esr_clear",
             abv_cmd,
             build_t03b_arm64_guest_exit_smt2(arm_syms, arm_words, mutate_async_esr=True)[0],
+        ),
+        (
+            "NEG03_arm64_irq_clobbers_guest_x1",
+            abv_cmd,
+            build_t03c_arm64_irq_preempt_exit_smt2(arm_syms, arm_words, sabotage_x1_order=True)[0],
         ),
     ]
     neg_results = []

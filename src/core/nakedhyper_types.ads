@@ -5,7 +5,9 @@ with Interfaces; use Interfaces;
 package NakedHyper_Types is
 
    --  System-wide bounded static capacities (Zero dynamic heap)
-   Max_Cells                  : constant := 8;
+   --  Scaled to 104 cells so 100 x 0.01 CPU fractional cells + dedicated cells
+   --  fit statically within the 248 allocatable 2 MiB frames (8..255).
+   Max_Cells                  : constant := 104;
    Max_Cores                  : constant := 16;
    Max_Frames                 : constant := 256; --  256 x 2 MiB = 512 MiB window
    Hypervisor_Reserved_Frames : constant := 8;   --  0 .. 16 MiB owned strictly by EL2/SVM
@@ -21,7 +23,55 @@ package NakedHyper_Types is
 
    subtype Core_ID is Natural range 0 .. Max_Cores - 1;
    Hypervisor_BSP_Core : constant Core_ID := 0;
-   subtype Guest_Core_ID is Core_ID range 1 .. Max_Cores - 1;
+   Max_Guest_Cores     : constant := Max_Cores - 1;
+   subtype Guest_Core_ID is Core_ID range 1 .. Max_Guest_Cores;
+   subtype Opt_Core_ID is Integer range -1 .. Max_Cores - 1;
+   No_Core : constant Opt_Core_ID := -1;
+
+   --  Per-core execution modes: Dedicated 1:1 pinning vs. Fractional sharing
+   type Core_Exec_Mode is
+     (Core_Unassigned,
+      Core_Dedicated,
+      Core_Fractional);
+
+   --  Fixed-Point Integer CPU Share Accounting (Zero floating-point arithmetic!)
+   --  1 centi-CPU unit = 0.01 CPU; 100 centi-CPU units = 1.00 physical CPU core.
+   Max_CPU_Share_Units : constant := 100;
+   subtype CPU_Share_Units      is Natural  range 0 .. Max_CPU_Share_Units;
+   subtype Valid_Cell_CPU_Share is Positive range 1 .. Max_CPU_Share_Units;
+   subtype Reserve_CPU_Share    is Natural  range 0 .. Max_CPU_Share_Units - 1;
+
+   --  Scheduling Period & Monotonic Hardware Timer Bounds (64-bit Signed Integer
+   --  Ticks: maps directly to native 64-bit registers AND Why3 mathematical Int!)
+   Max_Monotonic_Ticks : constant Long_Long_Integer := 4_000_000_000_000_000_000;
+   subtype Monotonic_Ticks is Long_Long_Integer range 0 .. Max_Monotonic_Ticks;
+
+   Min_Sched_Period_Us : constant Long_Long_Integer := 100;            --  100 us
+   Max_Sched_Period_Us : constant Long_Long_Integer := 1_000_000;      --  1 s
+   subtype Sched_Period_Us is Long_Long_Integer range Min_Sched_Period_Us .. Max_Sched_Period_Us;
+
+   Min_HW_Timer_Hz     : constant Long_Long_Integer := 1_000_000;      --  1 MHz
+   Max_HW_Timer_Hz     : constant Long_Long_Integer := 10_000_000_000; --  10 GHz
+   subtype Valid_HW_Timer_Hz is Long_Long_Integer range Min_HW_Timer_Hz .. Max_HW_Timer_Hz;
+
+   Max_Period_Ticks    : constant Long_Long_Integer := 10_000_000_000; --  1 s @ 10 GHz
+   subtype Budget_Ticks          is Long_Long_Integer range 0 .. Max_Period_Ticks;
+   subtype Positive_Budget_Ticks is Long_Long_Integer range 1 .. Max_Period_Ticks;
+
+   function Clamp_HW_Counter (Raw : Unsigned_64) return Monotonic_Ticks is
+     (if Raw <= Unsigned_64 (Max_Monotonic_Ticks)
+      then Monotonic_Ticks (Raw)
+      else Max_Monotonic_Ticks);
+
+   --  Per-Core Temporal Scheduler States
+   type Sched_Cell_State is
+     (Sched_Unregistered,
+      Sched_Stopped,
+      Sched_Runnable,
+      Sched_Running,
+      Sched_Blocked,
+      Sched_Throttled,
+      Sched_Faulted);
 
    subtype Frame_Index is Natural range 0 .. Max_Frames - 1;
    subtype Hypervisor_Frame_Index is Frame_Index range 0 .. Hypervisor_Reserved_Frames - 1;

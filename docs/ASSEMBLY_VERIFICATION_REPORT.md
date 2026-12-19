@@ -63,3 +63,15 @@ Clean-run timing: T01 ≈ 10 s, T03b ≈ 24 s, others < 4 s.
 | `nh_arm64_smc`, `HW_Poweroff`, PSCI | EL3 firmware behaviour (assumption H5). |
 | Cache/TLB effects | Microarchitectural (assumption H4). |
 | Physical MMU enforcement of the proved descriptors | Silicon (assumption H1). |
+
+---
+
+## Fractional CPU Extension Update (2026-12-19)
+
+| ID | Object / routine | Result | Property proved |
+|---|---|---|---|
+| **T03c** | `el2_boot.o` EL2 IRQ preemption vector | `unsat` | Lower-EL IRQ preemption exit safely saves guest GPRs/system registers, preserves `VTTBR_EL2`, clears `ESR_EL2` (anti-spoofing), and exits to EL2 with `HCR_EL2.VM = 0`. |
+| **T06** | `el2_boot.o` + `svm_lowlevel.o` preemption timers & extended context | `unsat` | ARM64 FP/SIMD save/restore (`v0–v31`/`FPCR`/`FPSR` with `add x3, x0, #512` offset range fix), timer helpers, and x86-64 `FXSAVE64`/`FXRSTOR64` + `RDTSC`/`CR4` helpers. |
+| **NEG03** | ARM64 IRQ vector clobbers guest `x1` | `sat` | Confirms T03c non-vacuity. |
+
+Total: **8/8** theorems proved (`unsat`), **3/3** negative sabotage mutants caught (`sat`). ELOC updated in `verification/tcb_budget.json`: `el2_boot.S` = `510`, `svm_lowlevel.S` = `114`.

@@ -1,5 +1,6 @@
 pragma SPARK_Mode (Off);
 
+with NakedHyper_HW_Policy; use NakedHyper_HW_Policy;
 with System;
 with System.Machine_Code;     use System.Machine_Code;
 with System.Storage_Elements; use System.Storage_Elements;
@@ -9,41 +10,69 @@ with NakedHyper_Runtime;
 package body NakedHyper_HW is
 
    --  ======================================================================
-   --  1. Fixed PL011 UART MMIO Offsets (No arbitrary raw address access!)
+   --  1. Fixed PL011 UART & GICv2 Preemption MMIO Offsets (Zero raw addresses)
    --  ======================================================================
-   type PL011_Register is (PL011_Reg_DR, PL011_Reg_FR, PL011_Reg_CR);
+   type Fixed_MMIO_Register is
+     (PL011_Reg_DR,
+      PL011_Reg_FR,
+      PL011_Reg_CR,
+      GICD_Reg_CTLR,
+      GICD_Reg_ISENABLER0,
+      GICD_Reg_SGIR,
+      GICC_Reg_CTLR,
+      GICC_Reg_PMR,
+      GICC_Reg_IAR,
+      GICC_Reg_EOIR);
 
-   function PL011_Addr (Reg : PL011_Register) return System.Address is
+   function MMIO_Addr (Reg : Fixed_MMIO_Register) return System.Address is
    begin
       case Reg is
-         when PL011_Reg_DR => return To_Address (16#0900_0000#);
-         when PL011_Reg_FR => return To_Address (16#0900_0018#);
-         when PL011_Reg_CR => return To_Address (16#0900_0030#);
+         when PL011_Reg_DR        => return To_Address (16#0900_0000#);
+         when PL011_Reg_FR        => return To_Address (16#0900_0018#);
+         when PL011_Reg_CR        => return To_Address (16#0900_0030#);
+         when GICD_Reg_CTLR       => return To_Address (16#0800_0000#);
+         when GICD_Reg_ISENABLER0 => return To_Address (16#0800_0100#);
+         when GICD_Reg_SGIR       => return To_Address (16#0800_0F00#);
+         when GICC_Reg_CTLR       => return To_Address (16#0801_0000#);
+         when GICC_Reg_PMR        => return To_Address (16#0801_0004#);
+         when GICC_Reg_IAR        => return To_Address (16#0801_000C#);
+         when GICC_Reg_EOIR       => return To_Address (16#0801_0010#);
       end case;
-   end PL011_Addr;
+   end MMIO_Addr;
 
    PSCI_CPU_ON_64  : constant Unsigned_64 := 16#C400_0003#;
    PSCI_SYSTEM_OFF : constant Unsigned_64 := 16#8400_0008#;
 
+   --  GICv2 PPI 26 (EL2 Physical Hypervisor Timer CNTHP) + SGI 0 (Preempt IPI)
+   GIC_Enable_CNTHP_And_SGI0 : constant Unsigned_32 := 16#0400_0001#;
+
    Global_Lock    : aliased Unsigned_32 := 0 with Alignment => 64;
    UART_Lock      : aliased Unsigned_32 := 0 with Alignment => 64;
    Boot_Ready_Val : aliased Unsigned_64 := 0 with Alignment => 64;
+   Boot_Counter_0 : Unsigned_64 := 0;
+   Cached_Freq_Hz : Valid_HW_Timer_Hz := 62_500_000;
 
-   --  Ghost tracking state mirroring formal hardware boundary postconditions
-   Ghost_Lock_Flag   : Boolean := False;
-   Ghost_Boot_Flag   : Boolean := False;
-   Ghost_S2_Flags    : Ghost_Cell_Flag_Map := (others => False) with Ghost;
-   Ghost_Load_Flags  : Ghost_Cell_Flag_Map := (others => False) with Ghost;
+   --  Runtime & Ghost tracking state mirroring formal hardware postconditions
+   Ghost_Lock_Flag  : Boolean := False;
+   Ghost_Boot_Flag  : Boolean := False;
+   Cell_S2_Ready    : array (Cell_ID) of Boolean := (others => False);
+   Cell_Load_Ready  : array (Cell_ID) of Boolean := (others => False);
+   Ghost_S2_Flags   : Ghost_Cell_Flag_Map := (others => False) with Ghost;
+   Ghost_Load_Flags : Ghost_Cell_Flag_Map := (others => False) with Ghost;
 
    AP_Online_Flags : array (1 .. 3) of aliased Unsigned_64 := (others => 0);
    pragma Volatile_Components (AP_Online_Flags);
 
-   --  4 KiB-aligned Stage-2 Page Tables & 64B-aligned EL2<->EL1h Contexts
-   Cell_S2_L1 : array (Cell_ID) of aliased Page_512_U64 :=
+   --  4 KiB-aligned Stage-2 Page Tables, EL2<->EL1h GPR Contexts & NEON/EL1 Contexts
+   Cell_S2_L1   : array (Cell_ID) of aliased Page_512_U64 :=
      (others => (others => 0));
-   Cell_S2_L2 : array (Cell_ID) of aliased Page_512_U64 :=
+   Cell_S2_L2   : array (Cell_ID) of aliased Page_512_U64 :=
      (others => (others => 0));
-   Cell_Ctx   : array (Cell_ID) of aliased ARM64_Guest_Ctx :=
+   Cell_Ctx     : array (Cell_ID) of aliased ARM64_Guest_Ctx :=
+     (others => (others => 0));
+   Cell_Ext_Ctx : array (Cell_ID) of aliased ARM64_Ext_Guest_Ctx :=
+     (others => (others => 0));
+   Host_Ext_Ctx : array (Guest_Core_ID) of aliased ARM64_Ext_Guest_Ctx :=
      (others => (others => 0));
 
    --  Assembly Primitives from el2_boot.S & guest_cells_arm64.S
@@ -71,6 +100,18 @@ package body NakedHyper_HW is
    procedure nh_arm64_atomic_store_64 (Addr : System.Address; Val : Unsigned_64)
      with Import, Convention => C, External_Name => "nh_arm64_atomic_store_64";
 
+   procedure nh_arm64_arm_el2_timer (Ticks : Unsigned_64)
+     with Import, Convention => C, External_Name => "nh_arm64_arm_el2_timer";
+
+   procedure nh_arm64_disarm_el2_timer
+     with Import, Convention => C, External_Name => "nh_arm64_disarm_el2_timer";
+
+   procedure nh_arm64_save_ext_ctx (Ext_Addr : System.Address)
+     with Import, Convention => C, External_Name => "nh_arm64_save_ext_ctx";
+
+   procedure nh_arm64_load_ext_ctx (Ext_Addr : System.Address)
+     with Import, Convention => C, External_Name => "nh_arm64_load_ext_ctx";
+
    procedure nh_el2_run_guest (Ctx_Addr : System.Address)
      with Import, Convention => C, External_Name => "nh_el2_run_guest";
 
@@ -87,12 +128,45 @@ package body NakedHyper_HW is
      with Import, Convention => C, External_Name => "nh_guest_arm64_v2_end";
 
    --  ======================================================================
-   --  2. Ghost State Queries
+   --  2. Ghost & Readiness Queries
    --  ======================================================================
    function Ghost_Lock_Held return Boolean is (Ghost_Lock_Flag);
    function Ghost_Boot_Published return Boolean is (Ghost_Boot_Flag);
    function Ghost_S2_Map return Ghost_Cell_Flag_Map is (Ghost_S2_Flags);
    function Ghost_Payload_Map return Ghost_Cell_Flag_Map is (Ghost_Load_Flags);
+
+   function HW_Is_Cell_Ready (Cell : Cell_ID) return Boolean is
+   begin
+      return Cell_S2_Ready (Cell) and then Cell_Load_Ready (Cell);
+   end HW_Is_Cell_Ready;
+
+   function Read_MMIO32 (Reg : Fixed_MMIO_Register) return Unsigned_32 is
+      R : Unsigned_32 with Address => MMIO_Addr (Reg), Import, Volatile;
+   begin
+      return R;
+   end Read_MMIO32;
+
+   procedure Write_MMIO32 (Reg : Fixed_MMIO_Register; Val : Unsigned_32) is
+      R : Unsigned_32 with Address => MMIO_Addr (Reg), Import, Volatile;
+   begin
+      R := Val;
+   end Write_MMIO32;
+
+   procedure Init_Core_GIC_Preemption is
+   begin
+      nh_arm64_disarm_el2_timer;
+      Write_MMIO32 (GICD_Reg_ISENABLER0, GIC_Enable_CNTHP_And_SGI0);
+      Write_MMIO32 (GICC_Reg_PMR,        16#0000_00FF#);
+      Write_MMIO32 (GICC_Reg_CTLR,       16#0000_0001#);
+   end Init_Core_GIC_Preemption;
+
+   procedure Ack_Pending_GIC_IRQ is
+      IAR : constant Unsigned_32 := Read_MMIO32 (GICC_Reg_IAR);
+   begin
+      if GICv2_IAR_Needs_EOI (IAR) then
+         Write_MMIO32 (GICC_Reg_EOIR, IAR);
+      end if;
+   end Ack_Pending_GIC_IRQ;
 
    --  ======================================================================
    --  3. Secondary Core Entry Point (Static Dispatch — Zero Function Pointers)
@@ -103,6 +177,7 @@ package body NakedHyper_HW is
    procedure AP_Entry_C (Core_U64 : Unsigned_64) is
    begin
       if Core_U64 in 1 .. 3 then
+         Init_Core_GIC_Preemption;
          nh_arm64_atomic_store_64
            (AP_Online_Flags (Positive (Core_U64))'Address, 1);
          NakedHyper_Runtime.AP_Cell_Worker (Guest_Core_ID (Core_U64));
@@ -111,18 +186,6 @@ package body NakedHyper_HW is
          Asm ("wfi", Volatile => True);
       end loop;
    end AP_Entry_C;
-
-   function Read_PL011 (Reg : PL011_Register) return Unsigned_32 is
-      R : Unsigned_32 with Address => PL011_Addr (Reg), Import, Volatile;
-   begin
-      return R;
-   end Read_PL011;
-
-   procedure Write_PL011 (Reg : PL011_Register; Val : Unsigned_32) is
-      R : Unsigned_32 with Address => PL011_Addr (Reg), Import, Volatile;
-   begin
-      R := Val;
-   end Write_PL011;
 
    function Current_Target_Arch return Target_Arch is
    begin
@@ -144,11 +207,26 @@ package body NakedHyper_HW is
       Asm ("mrs %0, cntfrq_el0",
            Outputs  => Unsigned_64'Asm_Output ("=r", V),
            Volatile => True);
-      if V < 1_000 then
-         return 62_500_000;
-      end if;
-      return V;
+      return Unsigned_64 (Clamp_Timer_Hz (V, 62_500_000));
    end Read_CNTFRQ;
+
+   function HW_Get_Timer_Hz return Valid_HW_Timer_Hz is
+   begin
+      return Cached_Freq_Hz;
+   end HW_Get_Timer_Hz;
+
+   function HW_Read_Timer_Ticks return Monotonic_Ticks is
+   begin
+      return Clamp_Elapsed (Boot_Counter_0, Read_CNTPCT);
+   end HW_Read_Timer_Ticks;
+
+   procedure HW_Send_Preempt_IPI (Target_Core : Guest_Core_ID) is
+   begin
+      if Target_Core <= 7 then
+         --  GICv2 SGI 0 targeted exclusively to Target_Core CPU interface mask
+         Write_MMIO32 (GICD_Reg_SGIR, GICv2_SGIR_Preempt (Target_Core));
+      end if;
+   end HW_Send_Preempt_IPI;
 
    procedure HW_Init_Platform
      (Online_Cores   : out Positive;
@@ -157,14 +235,20 @@ package body NakedHyper_HW is
       EL_Now     : constant Unsigned_64 := nh_arm64_current_el;
       AP_Entry   : constant Unsigned_64 :=
         Unsigned_64 (To_Integer (EL2_AP_Entry_Sym'Address));
-      Wait_Ticks : constant Unsigned_64 := Read_CNTFRQ / 2;
+      Freq_Raw   : constant Unsigned_64 := Read_CNTFRQ;
+      Wait_Ticks : constant Unsigned_64 := Freq_Raw / 2;
       Count      : Positive := 1;
       Rc         : Unsigned_64 with Unreferenced;
    begin
-      Write_PL011 (PL011_Reg_CR, 16#0301#);
+      Write_MMIO32 (PL011_Reg_CR, 16#0301#);
+      Boot_Counter_0 := Read_CNTPCT;
+      Cached_Freq_Hz := Valid_HW_Timer_Hz (Freq_Raw);
       Virt_Supported := (EL_Now = 2);
 
       if Virt_Supported then
+         Write_MMIO32 (GICD_Reg_CTLR, 16#0000_0001#);
+         Init_Core_GIC_Preemption;
+
          for Target in 1 .. 3 loop
             Rc := nh_arm64_smc
               (PSCI_CPU_ON_64,
@@ -203,9 +287,9 @@ package body NakedHyper_HW is
    procedure Raw_Put_Char (C : Character) is
    begin
       for Spin in 1 .. 200_000 loop
-         exit when (Read_PL011 (PL011_Reg_FR) and 16#20#) = 0;
+         exit when (Read_MMIO32 (PL011_Reg_FR) and 16#20#) = 0;
       end loop;
-      Write_PL011 (PL011_Reg_DR, Unsigned_32 (Character'Pos (C)));
+      Write_MMIO32 (PL011_Reg_DR, Unsigned_32 (Character'Pos (C)));
    end Raw_Put_Char;
 
    procedure Serial_Put (S : String) is
@@ -231,8 +315,8 @@ package body NakedHyper_HW is
    procedure Serial_Try_Get_Char (Ch : out Character; Got : out Boolean) is
    begin
       nh_arm64_spin_lock (UART_Lock'Address);
-      if (Read_PL011 (PL011_Reg_FR) and 16#10#) = 0 then
-         Ch  := Character'Val (Natural (Read_PL011 (PL011_Reg_DR) and 16#FF#));
+      if (Read_MMIO32 (PL011_Reg_FR) and 16#10#) = 0 then
+         Ch  := Character'Val (Natural (Read_MMIO32 (PL011_Reg_DR) and 16#FF#));
          Got := True;
       else
          Ch  := ASCII.NUL;
@@ -276,8 +360,9 @@ package body NakedHyper_HW is
          L1_Out => Cell_S2_L1 (Cell),
          L2_Out => Cell_S2_L2 (Cell));
 
-      Cell_Ctx (Cell) (34) := Encode_ARM64_VTTBR (Cell, L1_PA);
+      Cell_Ctx (Cell) (34)  := Encode_ARM64_VTTBR (Cell, L1_PA);
       Asm ("dsb ish", Volatile => True);
+      Cell_S2_Ready (Cell)  := True;
       Ghost_S2_Flags (Cell) := True;
    end HW_Install_Cell_S2_Table;
 
@@ -333,7 +418,6 @@ package body NakedHyper_HW is
                Dst (I) := Src (I);
             end loop;
             nh_arm64_sync_code_range (Dest_PA, Unsigned_64 (Len));
-            --  Hash the actual loaded guest memory in Code_Frame to prove fidelity!
             Compute_SHA256 (Dst, Sha_Out);
          end;
       end if;
@@ -355,6 +439,8 @@ package body NakedHyper_HW is
       Payload_SHA_Out : out Bytes_32)
    is
       Saved_VTTBR : constant Unsigned_64 := Cell_Ctx (Cell) (34);
+      Rogue_Frame : constant Allocatable_Frame_Index :=
+        (if Plan.Code_Frame = 10 or else Plan.Data_Frame = 10 then 8 else 10);
    begin
       Scrub_Frame_Pages
         (Plan.Code_Frame, Plan.Code_Start_Page_4K, Plan.Code_Page_Count_4K);
@@ -368,14 +454,94 @@ package body NakedHyper_HW is
         (Cell               => Cell,
          Code_Frame         => Plan.Code_Frame,
          Data_Frame         => Plan.Data_Frame,
-         Rogue_Target_Frame => 10,
+         Rogue_Target_Frame => Rogue_Frame,
          Saved_VTTBR        => Saved_VTTBR,
          Ctx_Out            => Cell_Ctx (Cell),
          Entry_PA_Out       => Entry_PA_Out);
 
+      Build_ARM64_Initial_Ext_Context (Cell_Ext_Ctx (Cell));
+
       Asm ("dsb ish", Volatile => True);
+      Cell_Load_Ready (Cell)  := True;
       Ghost_Load_Flags (Cell) := True;
    end HW_Scrub_And_Load_Cell_Payload;
+
+   function HW_Read_Cell_Arena_Counter
+     (Data_Frame : Allocatable_Frame_Index) return Unsigned_64
+   is
+      Counter_PA : constant Unsigned_64 := Frame_To_ARM64_PA (Data_Frame) + 8;
+      Val        : Unsigned_64
+        with Address => To_Address (Integer_Address (Counter_PA)), Import, Volatile;
+   begin
+      return Val;
+   end HW_Read_Cell_Arena_Counter;
+
+   function HW_Read_Cell_SIMD_Status
+     (Data_Frame : Allocatable_Frame_Index) return Unsigned_64
+   is
+      Status_PA : constant Unsigned_64 := Frame_To_ARM64_PA (Data_Frame) + 16;
+      Val       : Unsigned_64
+        with Address => To_Address (Integer_Address (Status_PA)), Import, Volatile;
+   begin
+      return Val;
+   end HW_Read_Cell_SIMD_Status;
+
+   --  ======================================================================
+   --  5. Hardware Timer-Preempted & Dedicated World-Switch Primitives
+   --  ======================================================================
+   procedure HW_Run_Guest_Quantum
+     (Core              : Guest_Core_ID;
+      Cell              : Cell_ID;
+      Inject_Ret        : Boolean;
+      Ret_Val0          : Unsigned_64;
+      Ret_Val1          : Unsigned_64;
+      Quantum_Ticks     : Budget_Ticks;
+      Guest_Elapsed_Out : out Monotonic_Ticks;
+      Ctx_Overhead_Out  : out Monotonic_Ticks;
+      Exit_Info         : out Guest_Exit_Info)
+   is
+      T0, T1, T2, T3 : Unsigned_64;
+   begin
+      if Quantum_Ticks <= 0 then
+         --  Dedicated Mode Fast Path: zero periodic timer & zero unnecessary context-switch overhead!
+         if Inject_Ret then
+            Prepare_ARM64_Guest_Step (Cell_Ctx (Cell), Ret_Val0, Ret_Val1);
+         end if;
+         nh_el2_run_guest (Cell_Ctx (Cell)'Address);
+         Exit_Info := Decode_ARM64_Guest_Exit (Cell_Ctx (Cell));
+         if Exit_Info.Kind = Exit_Timer_Preempt then
+            Ack_Pending_GIC_IRQ;
+         end if;
+         Guest_Elapsed_Out := 0;
+         Ctx_Overhead_Out  := 0;
+         return;
+      end if;
+
+      T0 := Read_CNTPCT;
+
+      if Inject_Ret then
+         Prepare_ARM64_Guest_Step (Cell_Ctx (Cell), Ret_Val0, Ret_Val1);
+      end if;
+      nh_arm64_save_ext_ctx (Host_Ext_Ctx (Core)'Address);
+      nh_arm64_load_ext_ctx (Cell_Ext_Ctx (Cell)'Address);
+
+      nh_arm64_arm_el2_timer (ARM64_TVAL_For_Quantum (Quantum_Ticks));
+
+      T1 := Read_CNTPCT;
+      nh_el2_run_guest (Cell_Ctx (Cell)'Address);
+      T2 := Read_CNTPCT;
+
+      nh_arm64_disarm_el2_timer;
+      Ack_Pending_GIC_IRQ;
+      nh_arm64_save_ext_ctx (Cell_Ext_Ctx (Cell)'Address);
+      nh_arm64_load_ext_ctx (Host_Ext_Ctx (Core)'Address);
+
+      Exit_Info := Decode_ARM64_Guest_Exit (Cell_Ctx (Cell));
+      T3 := Read_CNTPCT;
+
+      Guest_Elapsed_Out := Clamp_Elapsed (T1, T2);
+      Ctx_Overhead_Out  := Clamp_Elapsed (T0, T1) + Clamp_Elapsed (T2, T3);
+   end HW_Run_Guest_Quantum;
 
    procedure HW_Run_Guest_Step
      (Cell      : Cell_ID;
@@ -383,10 +549,19 @@ package body NakedHyper_HW is
       Ret_Val1  : Unsigned_64;
       Exit_Info : out Guest_Exit_Info)
    is
+      Dummy_G, Dummy_C : Monotonic_Ticks;
    begin
-      Prepare_ARM64_Guest_Step (Cell_Ctx (Cell), Ret_Val0, Ret_Val1);
-      nh_el2_run_guest (Cell_Ctx (Cell)'Address);
-      Exit_Info := Decode_ARM64_Guest_Exit (Cell_Ctx (Cell));
+      HW_Run_Guest_Quantum
+        (Core              => 1,
+         Cell              => Cell,
+         Inject_Ret        => True,
+         Ret_Val0          => Ret_Val0,
+         Ret_Val1          => Ret_Val1,
+         Quantum_Ticks     => 0,
+         Guest_Elapsed_Out => Dummy_G,
+         Ctx_Overhead_Out  => Dummy_C,
+         Exit_Info         => Exit_Info);
+      pragma Unreferenced (Dummy_G, Dummy_C);
    end HW_Run_Guest_Step;
 
    procedure HW_Poweroff is

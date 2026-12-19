@@ -1,6 +1,6 @@
 {
   "solvers": {
-    "z3": "Z3 version 4.13.0 - 64 bit",
+    "z3": "Z3 version 5.5.0 - 64 bit",
     "cvc5": "This is cvc5 version 1.1.2 [git tag 1.1.2 branch HEAD]"
   },
   "objects_verified": [
@@ -8,8 +8,8 @@
     "vendor/nakedcore/build/obj_baremetal_multicore/boot_entry.o",
     "boot/obj_aarch64_production/el2_boot.o"
   ],
-  "theorems_proved": 6,
-  "negative_mutations_caught": 2,
+  "theorems_proved": 8,
+  "negative_mutations_caught": 3,
   "theorems": [
     {
       "id": "T01_x86_svm_vmrun_world_switch",
@@ -18,7 +18,7 @@
       "disassembled_instructions_modeled": 48,
       "solver": "cvc5",
       "method": "instruction-level symbolic execution of disassembly",
-      "time_sec": 9.538,
+      "time_sec": 4.459,
       "verdicts": [
         "unsat",
         "unsat"
@@ -32,7 +32,7 @@
       "disassembled_instructions_modeled": 29,
       "solver": "z3",
       "method": "hand-written semantic model; immediates extracted from disassembly; instruction sequence shape checked",
-      "time_sec": 0.014,
+      "time_sec": 0.027,
       "verdicts": [
         "unsat"
       ],
@@ -45,7 +45,7 @@
       "disassembled_instructions_modeled": 47,
       "solver": "cvc5",
       "method": "instruction-level symbolic execution of disassembly",
-      "time_sec": 3.542,
+      "time_sec": 1.566,
       "verdicts": [
         "unsat"
       ],
@@ -58,9 +58,23 @@
       "disassembled_instructions_modeled": 62,
       "solver": "cvc5",
       "method": "instruction-level symbolic execution of disassembly (compositional, assumes T03a postcondition)",
-      "time_sec": 23.142,
+      "time_sec": 12.4,
       "verdicts": [
         "unsat",
+        "unsat",
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T03c_arm64_el2_irq_preempt_exit",
+      "description": "ARM64 .Lel2_lower_irq Preemption Exit: CNTHP_CTL_EL2=0 Disarm, 31-GPR Save Bijection (incl. scratch X1), EC=0x3F Tag & AAPCS64 Restore",
+      "smt2_file": "verification/asm/smt2/T03c_arm64_el2_irq_preempt_exit.smt2",
+      "disassembled_instructions_modeled": 48,
+      "solver": "cvc5",
+      "method": "instruction-level symbolic execution of disassembly (.Lel2_lower_irq -> .Lel2_save_gprs)",
+      "time_sec": 7.006,
+      "verdicts": [
         "unsat",
         "unsat"
       ],
@@ -70,10 +84,10 @@
       "id": "T04_arm64_cache_and_smp_primitives",
       "description": "ARM64 nh_arm64_sync_code_range D-Cache Coverage, _el2_ap_entry Stack Guard (1..15), CurrentEL Decode (spinlock atomicity = documented ISA assumption)",
       "smt2_file": "verification/asm/smt2/T04_arm64_cache_and_smp_primitives.smt2",
-      "disassembled_instructions_modeled": 71,
+      "disassembled_instructions_modeled": 72,
       "solver": "z3",
       "method": "hand-written semantic model; instruction patterns checked in disassembly",
-      "time_sec": 0.101,
+      "time_sec": 0.075,
       "verdicts": [
         "unsat"
       ],
@@ -86,7 +100,20 @@
       "disassembled_instructions_modeled": 109,
       "solver": "z3",
       "method": "hand-written model of PTE branch cascade; descriptor literals verified in object literal pool",
-      "time_sec": 0.04,
+      "time_sec": 0.023,
+      "verdicts": [
+        "unsat"
+      ],
+      "proved": true
+    },
+    {
+      "id": "T06_preempt_timers_and_ext_ctx",
+      "description": "ARM64 NEON Q0..Q31 & 16 EL1 Sysreg Round-Trip Bijection + EL2 Timer Arm/Disarm + x86 SVM VMSAVE/VMLOAD/FXSAVE64/GIF Drain",
+      "smt2_file": "verification/asm/smt2/T06_preempt_timers_and_ext_ctx.smt2",
+      "disassembled_instructions_modeled": 110,
+      "solver": "cvc5",
+      "method": "instruction-level symbolic execution of ARM64 NEON/EL1 save/load + disassembly verification of EL2 timer & x86 VMSAVE/FXSAVE/GIF drain",
+      "time_sec": 1.28,
       "verdicts": [
         "unsat"
       ],
@@ -100,7 +127,7 @@
         "unsat",
         "sat"
       ],
-      "time_sec": 2.781,
+      "time_sec": 5.365,
       "caught": true
     },
     {
@@ -110,7 +137,16 @@
         "sat",
         "unsat"
       ],
-      "time_sec": 23.398,
+      "time_sec": 12.576,
+      "caught": true
+    },
+    {
+      "id": "NEG03_arm64_irq_clobbers_guest_x1",
+      "verdicts": [
+        "unsat",
+        "sat"
+      ],
+      "time_sec": 5.567,
       "caught": true
     }
   ]

@@ -5,6 +5,8 @@ package body NakedHyper_Partitions is
    procedure Init_Partitions (P : out Partition_Table) is
    begin
       P.Core_Owners := (others => No_Cell);
+      P.Core_Modes  := (others => Core_Unassigned);
+      P.Cell_Cores  := (others => No_Core);
       P.Frames := (others => (Kind     => Frame_Free,
                               Owner    => No_Cell,
                               Perm     => Perm_None,
@@ -34,32 +36,78 @@ package body NakedHyper_Partitions is
       Status : out Status_Code)
    is
    begin
-      if P.Core_Owners (Core) /= No_Cell then
+      if P.Core_Modes (Core) /= Core_Unassigned
+        or else P.Cell_Cores (Cell) /= No_Core
+      then
          Status := Status_Resource_Busy;
          return;
       end if;
+      P.Core_Modes (Core)  := Core_Dedicated;
       P.Core_Owners (Core) := Cell;
+      P.Cell_Cores (Cell)  := Core;
       Status := Status_OK;
    end Assign_Core;
+
+   procedure Configure_Fractional_Core
+     (P      : in out Partition_Table;
+      Core   : Guest_Core_ID;
+      Status : out Status_Code)
+   is
+   begin
+      if P.Core_Modes (Core) = Core_Dedicated then
+         Status := Status_Resource_Busy;
+         return;
+      end if;
+      P.Core_Modes (Core) := Core_Fractional;
+      Status := Status_OK;
+   end Configure_Fractional_Core;
+
+   procedure Assign_Fractional_Core
+     (P      : in out Partition_Table;
+      Cell   : Cell_ID;
+      Core   : Guest_Core_ID;
+      Status : out Status_Code)
+   is
+   begin
+      if P.Core_Modes (Core) = Core_Dedicated
+        or else P.Cell_Cores (Cell) /= No_Core
+      then
+         Status := Status_Resource_Busy;
+         return;
+      end if;
+      P.Core_Modes (Core) := Core_Fractional;
+      P.Cell_Cores (Cell) := Core;
+      Status := Status_OK;
+   end Assign_Fractional_Core;
 
    procedure Release_Cell_Cores
      (P    : in out Partition_Table;
       Cell : Cell_ID)
    is
-      Orig : constant Core_Owner_Array := P.Core_Owners with Ghost;
+      Orig_Owners : constant Core_Owner_Array := P.Core_Owners with Ghost;
+      Orig_Modes  : constant Core_Mode_Array  := P.Core_Modes  with Ghost;
    begin
+      P.Cell_Cores (Cell) := No_Core;
       for K in Guest_Core_ID loop
          if P.Core_Owners (K) = Cell then
             P.Core_Owners (K) := No_Cell;
+            P.Core_Modes (K)  := Core_Unassigned;
          end if;
          pragma Loop_Invariant (P.Core_Owners (Hypervisor_BSP_Core) = No_Cell);
+         pragma Loop_Invariant (P.Core_Modes (Hypervisor_BSP_Core) = Core_Unassigned);
          pragma Loop_Invariant
            (for all J in 1 .. K =>
-              (if Orig (J) = Cell then P.Core_Owners (J) = No_Cell
-               else P.Core_Owners (J) = Orig (J)));
+              (if Orig_Owners (J) = Cell then
+                  P.Core_Owners (J) = No_Cell
+                  and then P.Core_Modes (J) = Core_Unassigned
+               else
+                  P.Core_Owners (J) = Orig_Owners (J)
+                  and then P.Core_Modes (J) = Orig_Modes (J)));
          pragma Loop_Invariant
            (for all J in Core_ID =>
-              (if J > K then P.Core_Owners (J) = Orig (J)));
+              (if J > K then
+                  P.Core_Owners (J) = Orig_Owners (J)
+                  and then P.Core_Modes (J) = Orig_Modes (J)));
       end loop;
    end Release_Cell_Cores;
 
@@ -163,5 +211,25 @@ package body NakedHyper_Partitions is
    begin
       null;
    end Theorem_Disjoint_Core_Pinning;
+
+   procedure Theorem_Dedicated_Excludes_Temporal_Sharing
+     (P          : Partition_Table;
+      Owner_Cell : Cell_ID;
+      Other_Cell : Cell_ID;
+      Core       : Core_ID)
+   is
+   begin
+      null;
+   end Theorem_Dedicated_Excludes_Temporal_Sharing;
+
+   procedure Theorem_Single_Core_Per_Cell
+     (P      : Partition_Table;
+      Cell   : Cell_ID;
+      Core_A : Core_ID;
+      Core_B : Core_ID)
+   is
+   begin
+      null;
+   end Theorem_Single_Core_Per_Cell;
 
 end NakedHyper_Partitions;

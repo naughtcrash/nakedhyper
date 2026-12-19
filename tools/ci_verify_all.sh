@@ -2,10 +2,10 @@
 #==============================================================================
 # NakedHyper Mandatory 9-Gate Formal, TCB & Bare-Metal Verification Suite
 #   1. NakedCore Freestanding SMP Runtimes (x86_64-elf & aarch64-elf)
-#   2. SPARK proof of 14 units in production + diagnostic profiles (0 unproved,
+#   2. SPARK proof of 16 units in production + diagnostic profiles (0 unproved,
 #      0 justified) + specification mutation / non-vacuity tests
-#   3. TLA+ model checking via TLC (4 specs, safety + liveness)
-#   4. Host unit, property, fuzz, lease-race & fault-injection suite
+#   3. TLA+ model checking via TLC (5 specs, safety + liveness)
+#   4. Host unit, property, fuzz, lease-race, fractional-scheduler & fault-injection suite
 #   5. Multi-arch bare-metal build + W^X ELF audit + key audit + signing
 #   6. Machine-code ISA proofs over the compiled assembly objects (Z3 / cvc5)
 #   7. tcb-minimization trusted-boundary ratchet + gate self-test
@@ -33,7 +33,18 @@ if [[ -d "${HOME}/.local/share/alire/releases" ]]; then
   [[ -n "${GNATPROVE_DIR}" ]] && export PATH="${GNATPROVE_DIR}/bin:${PATH}"
 fi
 TLA_JAR="${TLA_JAR:-${HOME}/tla-cache/tla2tools.jar}"
-JAVA_BIN="${JAVA_BIN:-java}"
+if [[ ! -f "${TLA_JAR}" && -f "${HOME}/.vertx-formal-tools/tlaplus/tla2tools.jar" ]]; then
+  TLA_JAR="${HOME}/.vertx-formal-tools/tlaplus/tla2tools.jar"
+fi
+if [[ -z "${JAVA_BIN:-}" ]]; then
+  if command -v java >/dev/null 2>&1; then
+    JAVA_BIN="java"
+  elif [[ -x "${HOME}/.sdkman/candidates/java/current/bin/java" ]]; then
+    JAVA_BIN="${HOME}/.sdkman/candidates/java/current/bin/java"
+  else
+    JAVA_BIN="java"
+  fi
+fi
 gate() { echo "======================================================================"; echo " [GATE $1/9] $2"; echo "======================================================================"; }
 
 gate 1 "NakedCore Freestanding SMP Runtimes (x86_64 & aarch64)"
@@ -49,19 +60,20 @@ for prof in diagnostic production; do
 done
 python3 "${REPO_ROOT}/verification/spark/test_proof_mutations.py"
 
-gate 3 "TLA+ model checking (4 specifications, TLC)"
+gate 3 "TLA+ model checking (5 specifications, TLC)"
 if [[ ! -f "${TLA_JAR}" ]]; then echo "ERROR: TLA_JAR not found at ${TLA_JAR}"; exit 1; fi
 (
   cd "${REPO_ROOT}/verification/tla"
-  for spec in SpatialIsolation CellLifecycleAndRestart NakedBusIPC MultiCoreRestartAndExecution; do
+  for spec in SpatialIsolation CellLifecycleAndRestart NakedBusIPC MultiCoreRestartAndExecution TemporalPartitioningAndPreemption; do
     "${JAVA_BIN}" -XX:+UseParallelGC -cp "${TLA_JAR}" tlc2.TLC -workers auto -cleanup -config "${spec}.cfg" "${spec}.tla"
   done
   rm -rf states
 )
 
-gate 4 "Host unit, property, fuzz, lease-race & fault-injection suite"
+gate 4 "Host unit, property, fuzz, lease-race, fractional-scheduler & fault-injection suite"
 gprbuild -p -P "${REPO_ROOT}/tests/nakedhyper_host_tests.gpr" -j0
 "${REPO_ROOT}/tests/bin/test_nakedhyper_suite"
+"${REPO_ROOT}/tests/bin/test_fractional_sched"
 
 gate 5 "Signed bare-metal x86-64 & ARM64 W^X ELFs + key audit"
 "${REPO_ROOT}/tools/build_baremetal.sh"

@@ -73,3 +73,21 @@ The mandatory gate [tools/tcb_minimization_gate.py](../tools/tcb_minimization_ga
 - Rejects any `pragma Assume`, `pragma Annotate (GNATprove, ...)`, unproved VC, justified VC, or `-gnatp` in bare-metal `.gpr` files.
 - Rejects any private signing seed literal inside hypervisor sources.
 - Enforces per-file and total ceilings on unverified Ada ELOC, assembly ELOC, `Import`s, `Address` overlays, inline `Asm`, and `Unchecked_Conversion` across both `NakedHyper` and linked `NakedCore` against [verification/tcb_budget.json](../verification/tcb_budget.json), requiring explicit reviewed justification for every trusted item, and publishes `build/tcb/tcb_report.json` + `build/tcb/tcb_report.md`.
+
+---
+
+## Fractional CPU Extension Update (2026-12-19)
+
+Ratcheted metrics in `verification/tcb_budget.json` (passing both `tcb_minimization_gate.py` and `test_tcb_gate.sh` 9/9 negative self-tests):
+
+| Metric | Prior Baseline | Fractional CPU | Delta / Rationale |
+|---|---:|---:|---|
+| `nakedhyper_verified_ada_eloc` | 4,699 | **8,265** | +3,566 (scheduler, hw policy, runtime coupling, ghost lemmas) |
+| `nakedhyper_unverified_ada_eloc` | 611 | **933** | +322 (`aarch64`/`x86_64` timer/IPI/SIMD leaf adapters; pure policy extracted to `NakedHyper_HW_Policy`) |
+| `nakedhyper_unverified_asm_eloc` | 485 | **624** | +139 (`el2_boot.S` 399→510, `svm_lowlevel.S` 86→114 for EL2 IRQ vector & SIMD/FPU save/restore) |
+| `nakedhyper_spark_off_units` | 2 | **2** | Unchanged |
+| `nakedhyper_contract_only_interfaces` | 1 | **1** | Unchanged |
+| `nakedhyper_unchecked_conv` | 0 | **0** | Unchanged |
+| `nakedhyper_inline_asm` | 8 | **8** | Unchanged |
+| `nakedcore_unverified_ada_eloc` | 3,838 | **3,838** | Unchanged |
+| `nakedcore_unverified_asm_eloc` | 482 | **482** | Unchanged |

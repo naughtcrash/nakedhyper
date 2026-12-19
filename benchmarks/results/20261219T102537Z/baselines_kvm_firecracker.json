@@ -1,0 +1,5 @@
+{
+  "kvm": "not_run",
+  "firecracker": "not_run",
+  "reason": "host OS is Darwin (KVM requires Linux); /dev/kvm not present; firecracker binary not installed"
+}

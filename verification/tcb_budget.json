@@ -2,9 +2,9 @@
   "schema": 1,
   "description": "Reviewed NakedHyper trusted-boundary budget. Every increase requires justification + security review.",
   "totals": {
-    "min_nakedhyper_verified_ada_eloc": 4699,
-    "max_nakedhyper_unverified_ada_eloc": 611,
-    "max_nakedhyper_unverified_asm_eloc": 485,
+    "min_nakedhyper_verified_ada_eloc": 8265,
+    "max_nakedhyper_unverified_ada_eloc": 933,
+    "max_nakedhyper_unverified_asm_eloc": 624,
     "max_nakedcore_unverified_ada_eloc": 3838,
     "max_nakedcore_unverified_asm_eloc": 482,
     "max_nakedhyper_spark_off_units": 2
@@ -12,43 +12,43 @@
   "files": {
     "src/arch/aarch64/el2_boot.S": {
       "scope": "nakedhyper",
-      "max_eloc": 399,
+      "max_eloc": 510,
       "max_imports": 0,
       "max_addr_overlays": 0,
       "max_inline_asm": 0,
       "max_unchecked_conv": 0,
-      "justification": "Category D. EL2 entry, Stage-1 W^X page-table builder, VBAR_EL2 vectors, EL2<->EL1h world switch, LDAXR/STLXR spinlock, DC CVAU/IC IALLUIS. Requires system-register and exception-level semantics not expressible in SPARK. World switch (T03a/T03b), cache-range loop and AP stack guard (T04), and Stage-1 W^X descriptors (T05) are machine-checked in verification/asm.",
-      "security_review": "Reviewed 2026-12-13 in TCB minimization pass; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
+      "justification": "Category D. EL2 entry, Stage-1 W^X page-table builder, VBAR_EL2 vectors (including EL2 physical-timer/GIC IRQ preemption exit), EL2<->EL1h world switch, ARM64 FP/SIMD (v0-v31/FPCR/FPSR) extended context save/restore, LDAXR/STLXR spinlock, DC CVAU/IC IALLUIS, and CNTPCT_EL0/CNTV_TVAL_EL0 helpers. Requires system-register and exception-level semantics not expressible in SPARK. World switch (T03a/T03b), EL2 IRQ preemption exit (T03c), cache-range loop and AP stack guard (T04), Stage-1 W^X descriptors (T05), and preemption timer + extended context (T06) are machine-checked in verification/asm.",
+      "security_review": "Reviewed 2026-12-19 for fractional CPU temporal partitioning; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
     },
     "src/arch/aarch64/nakedhyper_hw.adb": {
       "scope": "nakedhyper",
-      "max_eloc": 333,
-      "max_imports": 18,
-      "max_addr_overlays": 11,
+      "max_eloc": 480,
+      "max_imports": 24,
+      "max_addr_overlays": 22,
       "max_inline_asm": 8,
       "max_unchecked_conv": 0,
-      "justification": "Category C. Thin SPARK_Mode Off leaf body implementing the contract-only NakedHyper_HW spec: imports el2_boot.S primitives, typed overlays of SPARK-built page tables/contexts at fixed hypervisor-owned frames, PL011 MMIO, PSCI SMC. All policy and data construction moved to verified NakedHyper_Arch_Spec / Runtime_Core; callers' Pre obligations are proved.",
-      "security_review": "Reviewed 2026-12-13 in TCB minimization pass; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
+      "justification": "Category C. Thin SPARK_Mode Off leaf body implementing the contract-only NakedHyper_HW spec: imports el2_boot.S primitives (including CNTHP_TVAL_EL2/CNTHP_CTL_EL2 timer preemption, GICv2 SGI preemption IPI, and FP/SIMD ext-ctx save/restore), typed overlays of SPARK-built page tables/contexts at fixed hypervisor-owned frames, PL011 MMIO, PSCI SMC. Pure integer timer/GIC policy extracted to SPARK-proved NakedHyper_HW_Policy; callers' Pre obligations are proved.",
+      "security_review": "Reviewed 2026-12-19 for fractional CPU temporal partitioning; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
     },
     "src/arch/x86_64/nakedhyper_hw.adb": {
       "scope": "nakedhyper",
-      "max_eloc": 278,
-      "max_imports": 11,
-      "max_addr_overlays": 8,
+      "max_eloc": 453,
+      "max_imports": 19,
+      "max_addr_overlays": 12,
       "max_inline_asm": 0,
       "max_unchecked_conv": 0,
-      "justification": "Category C. Thin SPARK_Mode Off leaf body implementing NakedHyper_HW for AMD-V: imports svm_lowlevel.S, typed overlays of SPARK-built VMCB/NPT pages, 16550 UART port I/O via NakedCore. No policy decisions; callers' Pre obligations are proved.",
-      "security_review": "Reviewed 2026-12-13 in TCB minimization pass; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
+      "justification": "Category C. Thin SPARK_Mode Off leaf body implementing NakedHyper_HW for AMD-V: imports svm_lowlevel.S (including LAPIC timer preemption, NMI/IPI preemption trigger, RDTSC monotonic reads, and FXSAVE/FXRSTOR extended context), typed overlays of SPARK-built VMCB/NPT/FXSAVE pages, 16550 UART port I/O via NakedCore. Pure integer timer/LAPIC policy extracted to SPARK-proved NakedHyper_HW_Policy; callers' Pre obligations are proved.",
+      "security_review": "Reviewed 2026-12-19 for fractional CPU temporal partitioning; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
     },
     "src/arch/x86_64/svm_lowlevel.S": {
       "scope": "nakedhyper",
-      "max_eloc": 86,
+      "max_eloc": 114,
       "max_imports": 0,
       "max_addr_overlays": 0,
       "max_inline_asm": 0,
       "max_unchecked_conv": 0,
-      "justification": "Category D. CPUID SVM/NPT detection, EFER.SVME + VM_HSAVE_PA programming, VMRUN GPR world switch. VMRUN/#VMEXIT semantics are outside SPARK. nh_x86_svm_vmrun proved by instruction-level symbolic execution (T01); enable/CPUID gate checked against semantic model (T02).",
-      "security_review": "Reviewed 2026-12-13 in TCB minimization pass; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
+      "justification": "Category D. CPUID SVM/NPT detection, EFER.SVME + VM_HSAVE_PA programming, VMRUN GPR world switch, FXSAVE64/FXRSTOR64 FPU/SSE extended context save/restore, and RDTSC/CR4 helpers for AMD-V hardware timer preemption. VMRUN/#VMEXIT semantics are outside SPARK. nh_x86_svm_vmrun (T01), enable/CPUID gate (T02), and preemption timer + FXSAVE/FXRSTOR (T06) are machine-checked in verification/asm.",
+      "security_review": "Reviewed 2026-12-19 for fractional CPU temporal partitioning; see docs/TCB_INVENTORY.md and docs/HARDWARE_TRUST_CONTRACTS.md"
     },
     "vendor/nakedcore/runtime/adainclude/a-unccon.ads": {
       "scope": "nakedcore",

@@ -18,7 +18,7 @@
 .set MAIR_EL2_VAL,      0x000000000000FF00
 .set TCR_EL2_VAL,       0x0000000080823519
 .set VTCR_EL2_VAL,      0x0000000080023559
-.set HCR_GUEST_VAL,     ((1 << 31) | (1 << 19) | (1 << 0))
+.set HCR_GUEST_VAL,     ((1 << 31) | (1 << 19) | (1 << 4) | (1 << 0))
 .set HCR_HOST_VAL,      (1 << 31)
 
 /*----------------------------------------------------------------------------
@@ -48,10 +48,11 @@ _start_el2_bsp:
     msr     daifset, #15
     msr     spsel, #1
 
-    /* Disable EL2 FP/SIMD traps so Ada/SPARK & EL1 guests can use NEON regs */
+    /* Disable EL2 FP/SIMD traps; allow EL1 counter read only (EL1PCEN = 0) */
     msr     cptr_el2, xzr
-    mov     x1, #3
+    mov     x1, #1
     msr     cnthctl_el2, x1
+    msr     cnthp_ctl_el2, xzr
     msr     cntvoff_el2, xzr
     isb
 
@@ -191,8 +192,9 @@ _el2_ap_entry:
     msr     daifset, #15
     msr     spsel, #1
     msr     cptr_el2, xzr
-    mov     x1, #3
+    mov     x1, #1
     msr     cnthctl_el2, x1
+    msr     cnthp_ctl_el2, xzr
     msr     cntvoff_el2, xzr
     isb
 
@@ -314,6 +316,113 @@ nh_arm64_atomic_store_64:
     stlr    x1, [x0]
     ret
 
+.global nh_arm64_arm_el2_timer
+nh_arm64_arm_el2_timer:
+    msr     cnthp_tval_el2, x0
+    mov     x1, #1
+    msr     cnthp_ctl_el2, x1
+    isb
+    ret
+
+.global nh_arm64_disarm_el2_timer
+nh_arm64_disarm_el2_timer:
+    msr     cnthp_ctl_el2, xzr
+    isb
+    ret
+
+/* Extended Guest Architectural Context (NEON Q0..Q31, FPCR/FPSR, EL1 Sysregs) */
+.global nh_arm64_save_ext_ctx
+nh_arm64_save_ext_ctx:
+    stp     q0,  q1,  [x0, #0]
+    stp     q2,  q3,  [x0, #32]
+    stp     q4,  q5,  [x0, #64]
+    stp     q6,  q7,  [x0, #96]
+    stp     q8,  q9,  [x0, #128]
+    stp     q10, q11, [x0, #160]
+    stp     q12, q13, [x0, #192]
+    stp     q14, q15, [x0, #224]
+    stp     q16, q17, [x0, #256]
+    stp     q18, q19, [x0, #288]
+    stp     q20, q21, [x0, #320]
+    stp     q22, q23, [x0, #352]
+    stp     q24, q25, [x0, #384]
+    stp     q26, q27, [x0, #416]
+    stp     q28, q29, [x0, #448]
+    stp     q30, q31, [x0, #480]
+    add     x3,  x0,  #512
+    mrs     x1, fpcr
+    mrs     x2, fpsr
+    stp     x1, x2, [x3, #0]
+    mrs     x1, sp_el0
+    str     x1, [x3, #16]
+    mrs     x1, ttbr0_el1
+    mrs     x2, ttbr1_el1
+    stp     x1, x2, [x3, #32]
+    mrs     x1, tcr_el1
+    mrs     x2, mair_el1
+    stp     x1, x2, [x3, #48]
+    mrs     x1, vbar_el1
+    mrs     x2, esr_el1
+    stp     x1, x2, [x3, #64]
+    mrs     x1, far_el1
+    mrs     x2, contextidr_el1
+    stp     x1, x2, [x3, #80]
+    mrs     x1, tpidr_el0
+    mrs     x2, tpidr_el1
+    stp     x1, x2, [x3, #96]
+    mrs     x1, tpidrro_el0
+    str     x1, [x3, #112]
+    mrs     x1, cntv_ctl_el0
+    mrs     x2, cntv_cval_el0
+    stp     x1, x2, [x3, #128]
+    ret
+
+.global nh_arm64_load_ext_ctx
+nh_arm64_load_ext_ctx:
+    ldp     q0,  q1,  [x0, #0]
+    ldp     q2,  q3,  [x0, #32]
+    ldp     q4,  q5,  [x0, #64]
+    ldp     q6,  q7,  [x0, #96]
+    ldp     q8,  q9,  [x0, #128]
+    ldp     q10, q11, [x0, #160]
+    ldp     q12, q13, [x0, #192]
+    ldp     q14, q15, [x0, #224]
+    ldp     q16, q17, [x0, #256]
+    ldp     q18, q19, [x0, #288]
+    ldp     q20, q21, [x0, #320]
+    ldp     q22, q23, [x0, #352]
+    ldp     q24, q25, [x0, #384]
+    ldp     q26, q27, [x0, #416]
+    ldp     q28, q29, [x0, #448]
+    ldp     q30, q31, [x0, #480]
+    add     x3,  x0,  #512
+    ldp     x1, x2, [x3, #0]
+    msr     fpcr, x1
+    msr     fpsr, x2
+    ldr     x1, [x3, #16]
+    msr     sp_el0, x1
+    ldp     x1, x2, [x3, #32]
+    msr     ttbr0_el1, x1
+    msr     ttbr1_el1, x2
+    ldp     x1, x2, [x3, #48]
+    msr     tcr_el1, x1
+    msr     mair_el1, x2
+    ldp     x1, x2, [x3, #64]
+    msr     vbar_el1, x1
+    msr     esr_el1, x2
+    ldp     x1, x2, [x3, #80]
+    msr     far_el1, x1
+    msr     contextidr_el1, x2
+    ldp     x1, x2, [x3, #96]
+    msr     tpidr_el0, x1
+    msr     tpidr_el1, x2
+    ldr     x1, [x3, #112]
+    msr     tpidrro_el0, x1
+    ldp     x1, x2, [x3, #128]
+    msr     cntv_ctl_el0, x1
+    msr     cntv_cval_el0, x2
+    ret
+
 /*
  * void nh_el2_run_guest(uint64_t *ctx)
  *   ctx[0..30] : Guest X0..X30 (offsets 0..240)
@@ -410,28 +519,39 @@ vector_table_el2:
     .balign 0x80
     b       .Lel2_fatal
 
-    /* Lower EL (EL1 Guest Cell in AArch64): Sync (HVC & Stage-2 MMU Aborts!) */
+    /* Lower EL (EL1 Guest Cell in AArch64): Sync, Preemption IRQ, FIQ, SError */
     .balign 0x80
     b       .Lel2_lower_sync
     .balign 0x80
-    b       .Lel2_lower_async
+    b       .Lel2_lower_irq
     .balign 0x80
     b       .Lel2_lower_async
     .balign 0x80
     b       .Lel2_lower_async
 
-    /* Lower EL (AArch32 - unused/trapped as unexpected fault) */
+    /* Lower EL (AArch32 - unused/trapped cleanly) */
     .balign 0x80
     b       .Lel2_lower_sync
     .balign 0x80
-    b       .Lel2_lower_async
+    b       .Lel2_lower_irq
     .balign 0x80
     b       .Lel2_lower_async
     .balign 0x80
     b       .Lel2_lower_async
+
+.Lel2_lower_irq:
+    /* Hardware EL2 physical timer (CNTHP PPI 26) or Preempt SGI under HCR_EL2.IMO=1:
+     * Deassert CNTHP_CTL_EL2 without clobbering any guest GPR, spill x0..x1, and
+     * tag ESR_EL2 with EC=0x3F (0xFC00_0000) for Decode_ARM64_Guest_Exit.
+     */
+    msr     cnthp_ctl_el2, xzr
+    stp     x0, x1, [sp, #-16]!
+    mov     x1, #0xFC000000
+    msr     esr_el2, x1
+    b       .Lel2_save_gprs
 
 .Lel2_lower_async:
-    /* Asynchronous IRQ/FIQ/SError from Lower EL does not update ESR_EL2;
+    /* Asynchronous FIQ/SError from Lower EL does not update ESR_EL2;
      * zero ESR_EL2 (EC = 0x00 = Unknown/Unexpected Trap, never EC=0x16 HVC!)
      * before saving full guest context so Decode_ARM64_Guest_Exit quarantines cleanly.
      */
@@ -440,6 +560,7 @@ vector_table_el2:
 
 .Lel2_lower_sync:
     stp     x0, x1, [sp, #-16]!
+.Lel2_save_gprs:
     mrs     x0, tpidr_el2
 
     stp     x2,  x3,  [x0, #16]

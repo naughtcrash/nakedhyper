@@ -8,7 +8,7 @@ project NakedHyper_Host_Tests is
       ".");
    for Object_Dir use "obj";
    for Exec_Dir use "bin";
-   for Main use ("test_nakedhyper_suite.adb");
+   for Main use ("test_nakedhyper_suite.adb", "test_fractional_sched.adb", "bench_fractional_model.adb");
 
    package Compiler is
       for Default_Switches ("Ada") use

@@ -1,0 +1,38 @@
+{
+  "aarch64": {
+    "runtime_context_bytes": 202040,
+    "status": "measured_static",
+    "per_cell_hw_state_symbols": {
+      "nakedhyper_hw__cell_load_ready": 104,
+      "nakedhyper_hw__cell_s2_ready": 104,
+      "nakedhyper_hw__cell_ctx": 33280,
+      "nakedhyper_hw__cell_ext_ctx": 73216,
+      "nakedhyper_hw__cell_s2_l1": 425984,
+      "nakedhyper_hw__cell_s2_l2": 425984
+    },
+    "per_cell_hw_state_bytes": 9218.0,
+    "max_cells": 104,
+    "guest_ram_per_cell_bytes": 4194304,
+    "note": "Static .bss sized for Max_Cells=104; per-cell = total / 104. Guest RAM = 2 x 2 MiB frames.",
+    "runtime_context_bytes_per_cell": 1942.6923076923076
+  },
+  "x86_64": {
+    "runtime_context_bytes": 202040,
+    "status": "measured_static",
+    "per_cell_hw_state_symbols": {
+      "nakedhyper_hw__cell_load_ready": 104,
+      "nakedhyper_hw__cell_s2_ready": 104,
+      "nakedhyper_hw__cell_gprs": 13312,
+      "nakedhyper_hw__cell_fxsave": 53248,
+      "nakedhyper_hw__cell_npt_pd": 425984,
+      "nakedhyper_hw__cell_npt_pdpt": 425984,
+      "nakedhyper_hw__cell_npt_pml4": 425984,
+      "nakedhyper_hw__cell_vmcb": 425984
+    },
+    "per_cell_hw_state_bytes": 17026.0,
+    "max_cells": 104,
+    "guest_ram_per_cell_bytes": 4194304,
+    "note": "Static .bss sized for Max_Cells=104; per-cell = total / 104. Guest RAM = 2 x 2 MiB frames.",
+    "runtime_context_bytes_per_cell": 1942.6923076923076
+  }
+}

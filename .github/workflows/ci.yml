@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   spark-formal-proofs:
-    name: "SPARK Formal Proof (14 Units, production + diagnostic, 0 Unproved, 0 Justified) + Mutation Tests"
+    name: "SPARK Formal Proof (16 Units, production + diagnostic, 0 Unproved, 0 Justified) + Mutation Tests"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -56,7 +56,7 @@ jobs:
             alr -n install --prefix="$HOME/.alire" gnatprove=14.1.1 || alr -n install --prefix="$HOME/.alire" gnatprove
           fi
 
-      - name: Prove All 14 Units in Both Profiles (Z3 + cvc5 + Alt-Ergo, Zero Unproved/Justified)
+      - name: Prove All 16 Units in Both Profiles (Z3 + cvc5 + Alt-Ergo, Zero Unproved/Justified)
         run: |
           GNAT_NATIVE_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gnat_native*" | sort | tail -n 1)"
           GPRBUILD_DIR="$(find "${HOME}/.local/share/alire/toolchains" -maxdepth 1 -name "gprbuild*" | sort | tail -n 1)"
@@ -103,7 +103,7 @@ jobs:
             build/tcb/tcb_report.md
 
   tla-model-checking:
-    name: "TLA+ TLC (Spatial, Lifecycle, NakedBus, MultiCoreRestart)"
+    name: "TLA+ TLC (Spatial, Lifecycle, NakedBus, MultiCoreRestart, TemporalPartitioning)"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -117,7 +117,7 @@ jobs:
           path: ~/tla-cache
           key: nakedhyper-tla-v1
 
-      - name: Run Exhaustive TLC Model Check (All 4 Specs, safety + liveness)
+      - name: Run Exhaustive TLC Model Check (All 5 Specs, safety + liveness)
         run: |
           mkdir -p "$HOME/tla-cache"
           if [[ ! -f "$HOME/tla-cache/tla2tools.jar" ]]; then
@@ -125,7 +125,7 @@ jobs:
               https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           fi
           cd verification/tla
-          for spec in SpatialIsolation CellLifecycleAndRestart NakedBusIPC MultiCoreRestartAndExecution; do
+          for spec in SpatialIsolation CellLifecycleAndRestart NakedBusIPC MultiCoreRestartAndExecution TemporalPartitioningAndPreemption; do
             echo "=== Running TLC on ${spec}.tla ==="
             java -XX:+UseParallelGC -cp "$HOME/tla-cache/tla2tools.jar" tlc2.TLC -workers auto -cleanup -config "${spec}.cfg" "${spec}.tla"
           done
@@ -206,10 +206,11 @@ jobs:
             fi
           done
 
-      - name: Run Host Suite (23,899+ Assertions)
+      - name: Run Host Suite (23,899+ Assertions + Fractional Scheduler Tests)
         run: |
           gprbuild -p -P tests/nakedhyper_host_tests.gpr -j0
           ./tests/bin/test_nakedhyper_suite
+          ./tests/bin/test_fractional_sched
 
       - name: Build & Audit Bare-Metal Images (x86-64 & ARM64)
         run: ./tools/build_baremetal.sh

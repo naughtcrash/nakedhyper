@@ -65,7 +65,8 @@ procedure NakedHyper_Ctl is
 
 begin
    if Argument_Count < 1 then
-      Put_Line ("Usage: nakedhyper_ctl <sign-elf|gen-restart|gen-reload|gen-fault|gen-poweroff> ...");
+      Put_Line ("Usage: nakedhyper_ctl <sign-elf|gen-restart|gen-reload|gen-fault|gen-poweroff|"
+                & "gen-reset-topology|gen-config-core|gen-admit-cell|gen-set-noncoop|gen-connect-bus> ...");
       Set_Exit_Status (Failure);
       return;
    end if;
@@ -163,6 +164,86 @@ begin
          declare
             Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
             Payload    : constant Byte_Array (1 .. 1) := (1 => Op_System_Poweroff);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-reset-topology" and then Argument_Count = 2 then
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Payload    : constant Byte_Array (1 .. 1) := (1 => Op_Reset_Topology);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-config-core" and then Argument_Count = 7 then
+         --  gen-config-core <nonce> <core> <mode:1=ded,2=frac> <reserve_0_99> <wc:0|1> <period_us>
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Core_B     : constant Byte := Byte (Natural'Value (Argument (3)));
+            Mode_B     : constant Byte := Byte (Natural'Value (Argument (4)));
+            Res_B      : constant Byte := Byte (Natural'Value (Argument (5)));
+            WC_B       : constant Byte := Byte (Natural'Value (Argument (6)));
+            Per_Us     : constant Unsigned_64 := Unsigned_64'Value (Argument (7));
+            Payload    : Byte_Array (1 .. 13) := (others => 0);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Payload (1) := Op_Config_Core;
+            Payload (2) := Core_B;
+            Payload (3) := Mode_B;
+            Payload (4) := Res_B;
+            Payload (5) := WC_B;
+            Encode_U64_BE (Per_Us, Payload, 6);
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-admit-cell" and then Argument_Count = 6 then
+         --  gen-admit-cell <nonce> <cell_id> <core> <share_1_100> <flags_0_3>
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Cell_B     : constant Byte := Byte (Natural'Value (Argument (3)));
+            Core_B     : constant Byte := Byte (Natural'Value (Argument (4)));
+            Share_B    : constant Byte := Byte (Natural'Value (Argument (5)));
+            Flags_B    : constant Byte := Byte (Natural'Value (Argument (6)));
+            Payload    : constant Byte_Array (1 .. 5) :=
+              (Op_Admit_Cell, Cell_B, Core_B, Share_B, Flags_B);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-set-noncoop" and then Argument_Count = 4 then
+         --  gen-set-noncoop <nonce> <cell_id> <enable_0_1>
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Cell_B     : constant Byte := Byte (Natural'Value (Argument (3)));
+            En_B       : constant Byte := Byte (Natural'Value (Argument (4)));
+            Payload    : constant Byte_Array (1 .. 3) := (Op_Set_NonCoop, Cell_B, En_B);
+            Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
+            Signed_Len : Natural;
+         begin
+            Sign_Control_Command (Provider_Seed, Nonce, Payload, Signed_Buf, Signed_Len);
+            Put_Line (To_Hex (Signed_Buf (1 .. Signed_Len)));
+         end;
+
+      elsif Cmd = "gen-connect-bus" and then Argument_Count = 5 then
+         --  gen-connect-bus <nonce> <ch_id> <prod_cell> <cons_cell>
+         declare
+            Nonce      : constant Unsigned_64 := Unsigned_64'Value (Argument (2));
+            Ch_B       : constant Byte := Byte (Natural'Value (Argument (3)));
+            Prod_B     : constant Byte := Byte (Natural'Value (Argument (4)));
+            Cons_B     : constant Byte := Byte (Natural'Value (Argument (5)));
+            Payload    : constant Byte_Array (1 .. 4) := (Op_Connect_Bus, Ch_B, Prod_B, Cons_B);
             Signed_Buf : Byte_Array (1 .. Max_Signed_Ctrl_Len) := (others => 0);
             Signed_Len : Natural;
          begin
