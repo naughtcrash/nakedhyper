@@ -24,7 +24,7 @@ project NakedHyper_SPARK is
         ("--level=2",
          "--memlimit=0",
          "--prover=z3,cvc5,altergo",
-         "--timeout=30",
+         "--timeout=60",
          "--counterexamples=off",
          "--warnings=continue");
    end Prove;
