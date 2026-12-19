@@ -1168,6 +1168,7 @@ package body NakedHyper_Runtime_Core is
       Release_Core_Lease
         (RT, Core, Cell, Elapsed_Guest_Ticks, Ctx_Overhead_Ticks,
          Sched_Overhead_Ticks, Reason);
+      pragma Assert (RT.H.Partitions = H0.Partitions);
 
       if Wake_Consumer in Cell_ID then
          declare
