@@ -1151,6 +1151,7 @@ package body NakedHyper_Runtime_Core is
 
          when Exit_Stage2_Violation | Exit_Unexpected_Trap =>
             Trap_Cell_Fault (RT.H, Cell, Ex.Syndrome);
+            pragma Assert (RT.H.Partitions = H0.Partitions);
             Fault_Trapped_Out := True;
             Reason            := Slice_Stage2_Or_Trap_Fault;
       end case;
@@ -1273,7 +1274,9 @@ package body NakedHyper_Runtime_Core is
       Now_Tick : Monotonic_Ticks;
       Status   : out Status_Code)
    is
-      Core : constant Guest_Core_ID := Req.Target_Core;
+      Core : constant Guest_Core_ID        := Req.Target_Core;
+      P0   : constant Partition_Table      := RT.H.Partitions with Ghost;
+      Sch0 : constant Core_Scheduler_Array := RT.Schedulers with Ghost;
       St   : Status_Code;
    begin
       if RT.H.Partitions.Core_Modes (Core) /= Core_Unassigned then
@@ -1288,9 +1291,23 @@ package body NakedHyper_Runtime_Core is
       if Req.Mode = Core_Fractional then
          Configure_Fractional_Core (RT.H.Partitions, Core, St);
          if St /= Status_OK then
+            pragma Assert (RT.H.Partitions = P0);
+            pragma Assert (Runtime_Well_Formed (RT));
             Status := St;
             return;
          end if;
+
+         pragma Assert (RT.H.Partitions.Core_Modes (Core) = Core_Fractional);
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              (if K /= Core then
+                  RT.H.Partitions.Core_Modes (K) = P0.Core_Modes (K)
+                  and then RT.H.Partitions.Cell_Cores = P0.Cell_Cores));
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              (if K /= Core then
+                  Core_Scheduler_Coupled
+                    (K, Sch0 (K), RT.H.Partitions, RT.Leases)));
 
          Configure_Core_Scheduler
            (S               => RT.Schedulers (Core),
@@ -1301,6 +1318,14 @@ package body NakedHyper_Runtime_Core is
             Work_Conserving => Req.Work_Conserving,
             Initial_Tick    => Now_Tick,
             Status          => Status);
+         Lemma_Core_Idle (Core, RT.Schedulers (Core), RT.H.Partitions, RT.Leases);
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              (if K /= Core then RT.Schedulers (K) = Sch0 (K)));
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              Core_Scheduler_Coupled (K, RT.Schedulers (K), RT.H.Partitions, RT.Leases));
+         pragma Assert (Runtime_Well_Formed (RT));
       else
          Configure_Core_Scheduler
            (S               => RT.Schedulers (Core),
@@ -1311,6 +1336,17 @@ package body NakedHyper_Runtime_Core is
             Work_Conserving => False,
             Initial_Tick    => Now_Tick,
             Status          => Status);
+         pragma Assert (RT.H.Partitions = P0);
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              (if K /= Core then RT.Schedulers (K) = Sch0 (K)));
+         pragma Assert
+           (Core_Scheduler_Coupled
+              (Core, RT.Schedulers (Core), RT.H.Partitions, RT.Leases));
+         pragma Assert
+           (for all K in Guest_Core_ID =>
+              Core_Scheduler_Coupled (K, RT.Schedulers (K), RT.H.Partitions, RT.Leases));
+         pragma Assert (Runtime_Well_Formed (RT));
       end if;
    end Configure_Runtime_Core_Schedule;
 
